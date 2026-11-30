@@ -1,0 +1,105 @@
+erDiagram
+    usuario {
+        INTEGER usuario_id PK
+        TEXT nombre_completo
+        TEXT correo UK
+        TEXT hash_contrasena
+        TEXT rol "administrador | operador | chofer"
+        INTEGER esta_activo "0 | 1"
+        INTEGER creado_en
+        INTEGER actualizado_en
+    }
+
+    ruta {
+        INTEGER ruta_id PK
+        TEXT clave UK
+        TEXT nombre
+        TEXT descripcion
+        INTEGER es_simulada "0 | 1"
+        INTEGER esta_activa "0 | 1"
+        INTEGER creado_en
+        INTEGER actualizado_en
+    }
+
+    ruta_trazo {
+        INTEGER ruta_id PK, FK
+        INTEGER secuencia PK
+        REAL latitud
+        REAL longitud
+    }
+
+    parada {
+        INTEGER parada_id PK
+        INTEGER ruta_id FK
+        INTEGER orden
+        TEXT nombre
+        REAL latitud
+        REAL longitud
+        REAL distancia_desde_inicio_metros
+    }
+
+    unidad {
+        INTEGER unidad_id PK
+        TEXT numero_economico UK
+        INTEGER ruta_id FK
+        INTEGER chofer_asignado_id FK, UK
+        TEXT estado"en_ruta | retrasada | fuera_de_servicio | recorrido_finalizado"
+        INTEGER estado_actualizado_en
+        INTEGER es_simulada "0 | 1"
+        INTEGER creado_en
+    }
+
+    posicion {
+        INTEGER posicion_id PK
+        INTEGER unidad_id FK
+        REAL latitud
+        REAL longitud
+        INTEGER capturada_en
+        INTEGER recibida_en
+        REAL velocidad_kmh
+        INTEGER es_simulada "0 | 1"
+        INTEGER enviada_por_usuario_id FK "NULL = simulador"
+    }
+
+    aviso {
+        INTEGER aviso_id PK
+        TEXT tipo "retraso | horario | suspension | incidencia"
+        TEXT titulo
+        TEXT mensaje
+        INTEGER ruta_id FK
+        INTEGER unidad_id FK
+        INTEGER esta_publicado "0 | 1"
+        INTEGER vigente_desde
+        INTEGER vigente_hasta
+        INTEGER creado_por FK
+        INTEGER creado_en
+        INTEGER actualizado_en
+    }
+
+    bitacora {
+        INTEGER bitacora_id PK
+        INTEGER usuario_id FK
+        TEXT tabla_afectada
+        INTEGER registro_id
+        TEXT accion
+        TEXT valor_anterior
+        TEXT valor_nuevo
+        INTEGER realizado_en
+    }
+
+    parametro {
+        TEXT clave PK
+        TEXT valor
+        TEXT descripcion
+    }
+
+    ruta ||--o{ ruta_trazo : "se dibuja con"
+    ruta ||--o{ parada : "tiene"
+    ruta |o--o{ unidad : "tiene asignadas"
+    unidad ||--o{ posicion : "reporta"
+    ruta |o--o{ aviso : "recibe"
+    unidad |o--o{ aviso : "recibe"
+    usuario ||--o{ aviso : "crea"
+    usuario |o--o{ bitacora : "genera"
+    usuario |o--o| unidad : "maneja (chofer)"
+    usuario |o--o{ posicion : "envia (chofer)"
