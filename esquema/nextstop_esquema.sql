@@ -50,28 +50,33 @@ INSERT INTO parametro (clave, valor, descripcion) VALUES
 
 -- -----------------------------------------------------------------------------
 -- 2. usuario
--- Solo personal con cuenta. El ciudadano es anonimo y lee unicamente las
--- vistas de la seccion 9; para probar ese rol basta abrir la app sin sesion.
+-- Pasajeros consultan el servicio; el personal usa roles operativos.
 --
 -- Permisos por rol (los aplica la API, la BD solo restringe lo del chofer):
 --   administrador   todo, incluidos usuarios, rutas, unidades y parametros
 --   operador        estado de cualquier unidad; alta y publicacion de avisos
 --   chofer          posiciones y estado de SU unidad (unidad.chofer_asignado_id)
+--   pasajero        consulta la app sin permisos operativos
 -- -----------------------------------------------------------------------------
 
 CREATE TABLE usuario (
     usuario_id       INTEGER PRIMARY KEY,
     nombre_completo  TEXT    NOT NULL CHECK (length(trim(nombre_completo)) > 0),
+    nombre_usuario   TEXT    COLLATE NOCASE,
     correo           TEXT    NOT NULL UNIQUE COLLATE NOCASE
                              CHECK (correo LIKE '%_@_%._%'),
     hash_contrasena  TEXT    NOT NULL,      -- bcrypt/argon2
     rol              TEXT    NOT NULL
-                             CHECK (rol IN ('administrador', 'operador', 'chofer')),
+                             CHECK (rol IN ('administrador', 'operador', 'chofer', 'pasajero')),
     esta_activo      INTEGER NOT NULL DEFAULT 1 CHECK (esta_activo IN (0, 1)),
                              -- 0 bloquea el login y libera la unidad si es chofer
     creado_en        INTEGER NOT NULL DEFAULT (unixepoch()),
     actualizado_en   INTEGER NOT NULL DEFAULT (unixepoch())
 ) STRICT;
+
+CREATE UNIQUE INDEX indice_usuario_nombre_usuario
+    ON usuario (nombre_usuario COLLATE NOCASE)
+    WHERE nombre_usuario IS NOT NULL;
 
 
 -- -----------------------------------------------------------------------------

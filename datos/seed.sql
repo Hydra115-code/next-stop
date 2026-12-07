@@ -31,13 +31,15 @@ BEGIN;
 -- usuario
 -- -----------------------------------------------------------------------------
 
+-- Contraseña de prueba para todos: nextstop2026
+-- Hash bcrypt costo 10: $2b$10$Jrrw6Fle8CEFcDnOvTkmFugrqYCbjwvxJzRt5LcSTPmBYb5vWh7LW
 INSERT INTO usuario (usuario_id, nombre_completo, correo, hash_contrasena, rol, esta_activo) VALUES
-    (1, 'Administrador Prueba',    'admin@nextstop.test',             '$2a$10$Lt/jSpnzSBi4emdzwTQYvuVG5bGydtowVepzPSMNZ/Rj.fNNCpkNq', 'administrador', 1),
-    (2, 'Operador Prueba',         'operador@nextstop.test',          '$2a$10$Lt/jSpnzSBi4emdzwTQYvuVG5bGydtowVepzPSMNZ/Rj.fNNCpkNq', 'operador',      1),
-    (3, 'Chofer Uno',              'chofer1@nextstop.test',           '$2a$10$Lt/jSpnzSBi4emdzwTQYvuVG5bGydtowVepzPSMNZ/Rj.fNNCpkNq', 'chofer',        1),
-    (4, 'Chofer Dos',              'chofer2@nextstop.test',           '$2a$10$Lt/jSpnzSBi4emdzwTQYvuVG5bGydtowVepzPSMNZ/Rj.fNNCpkNq', 'chofer',        1),
-    (5, 'Chofer Sin Unidad',       'chofer3@nextstop.test',           '$2a$10$Lt/jSpnzSBi4emdzwTQYvuVG5bGydtowVepzPSMNZ/Rj.fNNCpkNq', 'chofer',        1),
-    (6, 'Operador Inactivo',       'operador.inactivo@nextstop.test', '$2a$10$Lt/jSpnzSBi4emdzwTQYvuVG5bGydtowVepzPSMNZ/Rj.fNNCpkNq', 'operador',      0);
+    (1, 'Administrador Prueba',    'admin@nextstop.test',             '$2b$10$Jrrw6Fle8CEFcDnOvTkmFugrqYCbjwvxJzRt5LcSTPmBYb5vWh7LW', 'administrador', 1),
+    (2, 'Operador Prueba',         'operador@nextstop.test',          '$2b$10$Jrrw6Fle8CEFcDnOvTkmFugrqYCbjwvxJzRt5LcSTPmBYb5vWh7LW', 'operador',      1),
+    (3, 'Chofer Uno',              'chofer1@nextstop.test',           '$2b$10$Jrrw6Fle8CEFcDnOvTkmFugrqYCbjwvxJzRt5LcSTPmBYb5vWh7LW', 'chofer',        1),
+    (4, 'Chofer Dos',              'chofer2@nextstop.test',           '$2b$10$Jrrw6Fle8CEFcDnOvTkmFugrqYCbjwvxJzRt5LcSTPmBYb5vWh7LW', 'chofer',        1),
+    (5, 'Chofer Sin Unidad',       'chofer3@nextstop.test',           '$2b$10$Jrrw6Fle8CEFcDnOvTkmFugrqYCbjwvxJzRt5LcSTPmBYb5vWh7LW', 'chofer',        1),
+    (6, 'Operador Inactivo',       'operador.inactivo@nextstop.test', '$2b$10$Jrrw6Fle8CEFcDnOvTkmFugrqYCbjwvxJzRt5LcSTPmBYb5vWh7LW', 'operador',      0);
 
 
 -- -----------------------------------------------------------------------------
