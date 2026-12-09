@@ -80,6 +80,10 @@ function iniciarSimuladorPosiciones(intervaloMs = 15000) {
         try {
             actualizarPosicionesSimuladas();
         } catch (error) {
+            if (/database is locked|database table is locked/i.test(error.message || '')) {
+                console.warn('[Simulador de posiciones] Base ocupada; se omitió este ciclo.');
+                return;
+            }
             console.error('[Simulador de posiciones]', error.message);
         }
     }, intervaloMs);

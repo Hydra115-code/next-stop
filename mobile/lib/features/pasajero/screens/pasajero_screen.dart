@@ -22,20 +22,20 @@ class PasajeroScreen extends StatefulWidget {
 }
 
 class _PasajeroScreenState extends State<PasajeroScreen> {
-  final _api  = ApiService();
+  final _api = ApiService();
   final _auth = AuthService();
 
-  List<RutaModel>        _rutas         = [];
-  List<UnidadPublicaModel> _unidades    = [];
-  List<ParadaModel>      _paradas       = [];
-  List<AvisoModel>       _avisos        = [];
-  Map<String, int?>      _etasPorParada = {}; // parada_id -> minutos
-  Map<String, String>    _estadoEtaPorParada = {}; // parada_id -> disponibilidad
+  List<RutaModel> _rutas = [];
+  List<UnidadPublicaModel> _unidades = [];
+  List<ParadaModel> _paradas = [];
+  List<AvisoModel> _avisos = [];
+  Map<String, int?> _etasPorParada = {}; // parada_id -> minutos
+  Map<String, String> _estadoEtaPorParada = {}; // parada_id -> disponibilidad
 
   RutaModel? _rutaSeleccionada;
-  bool _cargando    = true;
+  bool _cargando = true;
   bool _actualizando = false;
-  bool _modoOscuro  = false;
+  bool _modoOscuro = false;
   Timer? _timer;
 
   @override
@@ -54,7 +54,10 @@ class _PasajeroScreenState extends State<PasajeroScreen> {
     try {
       final rutas = await _api.listarRutas();
       if (mounted) {
-        setState(() { _rutas = rutas; _cargando = false; });
+        setState(() {
+          _rutas = rutas;
+          _cargando = false;
+        });
         if (rutas.isNotEmpty) await _seleccionarRuta(rutas.first);
       }
     } catch (_) {
@@ -68,7 +71,10 @@ class _PasajeroScreenState extends State<PasajeroScreen> {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
     if (!mounted) return;
-    setState(() { _rutaSeleccionada = ruta; _cargando = true; });
+    setState(() {
+      _rutaSeleccionada = ruta;
+      _cargando = true;
+    });
 
     await _actualizarDatosRuta(ruta.rutaId);
 
@@ -88,43 +94,75 @@ class _PasajeroScreenState extends State<PasajeroScreen> {
       ]);
 
       final unidades = results[0] as List<UnidadPublicaModel>;
-      final paradas  = results[1] as List<ParadaModel>;
-      final avisos   = results[2] as List<AvisoModel>;
+      final paradas = results[1] as List<ParadaModel>;
+      final avisos = results[2] as List<AvisoModel>;
 
-      // Calcular ETAs para la primera unidad activa
-      final unidadActiva = unidades.where((u) =>
-          (u.estado == 'en_ruta' || u.estado == 'retrasada') &&
-          u.tieneUbicacion &&
-          !u.posicionEstaDesactualizada
-      ).firstOrNull;
+      // Calcula la llegada más cercana entre todos los camiones con posición reciente.
+      final unidadesEnRecorrido = unidades
+          .where((u) =>
+              (u.estado == 'en_ruta' || u.estado == 'retrasada') &&
+              u.tieneUbicacion &&
+              !u.posicionEstaDesactualizada)
+          .toList();
 
       final etasMap = <String, int?>{};
       final estadosEtaMap = <String, String>{};
-      if (unidadActiva != null) {
+      if (unidadesEnRecorrido.isNotEmpty) {
         final estimates = await Future.wait(paradas.map((parada) async {
           try {
-            final eta = await _api.obtenerEta(unidadActiva.unidadId, parada.paradaId);
-            estadosEtaMap[parada.paradaId.toString()] = eta.disponibilidad;
-            return MapEntry(
-              parada.paradaId.toString(),
-              eta.disponibilidad == 'disponible' ? eta.minutosEstimados : null,
-            );
+            final resultados = await Future.wait(unidadesEnRecorrido.map(
+              (unidad) => _api.obtenerEta(unidad.unidadId, parada.paradaId),
+            ));
+            final disponibles = resultados
+                .where((eta) =>
+                    eta.disponibilidad == 'disponible' &&
+                    eta.minutosEstimados != null)
+                .toList()
+              ..sort(
+                  (a, b) => a.minutosEstimados!.compareTo(b.minutosEstimados!));
+            if (disponibles.isNotEmpty) {
+              estadosEtaMap[parada.paradaId.toString()] = 'disponible';
+              return MapEntry(parada.paradaId.toString(),
+                  disponibles.first.minutosEstimados);
+            }
+            final estado = resultados
+                    .every((eta) => eta.disponibilidad == 'parada_ya_pasada')
+                ? 'parada_ya_pasada'
+                : resultados.any((eta) =>
+                        eta.disponibilidad == 'posicion_desactualizada')
+                    ? 'posicion_desactualizada'
+                    : resultados
+                            .any((eta) => eta.disponibilidad == 'sin_posicion')
+                        ? 'sin_posicion'
+                        : 'sin_dato';
+            estadosEtaMap[parada.paradaId.toString()] = estado;
+            return MapEntry<String, int?>(parada.paradaId.toString(), null);
           } catch (_) {
             estadosEtaMap[parada.paradaId.toString()] = 'sin_dato';
             return MapEntry<String, int?>(parada.paradaId.toString(), null);
           }
         }));
         etasMap.addEntries(estimates);
+      } else if (paradas.isNotEmpty) {
+        final unidadesEnServicio = unidades
+            .where((u) => u.estado == 'en_ruta' || u.estado == 'retrasada');
+        final estado = unidadesEnServicio.any((u) => u.tieneUbicacion)
+            ? 'posicion_desactualizada'
+            : 'sin_posicion';
+        for (final parada in paradas) {
+          estadosEtaMap[parada.paradaId.toString()] = estado;
+          etasMap[parada.paradaId.toString()] = null;
+        }
       }
 
       if (mounted) {
         setState(() {
-          _unidades      = unidades;
-          _paradas       = paradas;
-          _avisos        = avisos;
+          _unidades = unidades;
+          _paradas = paradas;
+          _avisos = avisos;
           _etasPorParada = etasMap;
           _estadoEtaPorParada = estadosEtaMap;
-          _cargando      = false;
+          _cargando = false;
         });
       }
     } catch (_) {
@@ -151,7 +189,7 @@ class _PasajeroScreenState extends State<PasajeroScreen> {
       child: Builder(builder: (_) {
         return Scaffold(
           appBar: NextStopAppBar(
-            nombreUsuario: widget.usuario.nombreCompleto,
+            usuario: widget.usuario,
             onMenuPressed: (menuContext) => MenuOverlay.mostrar(
               menuContext,
               nombreUsuario: widget.usuario.nombreCompleto,
@@ -162,7 +200,8 @@ class _PasajeroScreenState extends State<PasajeroScreen> {
             ),
           ),
           body: _cargando && _rutas.isEmpty
-              ? const Center(child: CircularProgressIndicator(color: AppTheme.rojo))
+              ? const Center(
+                  child: CircularProgressIndicator(color: AppTheme.rojo))
               : _buildBody(),
         );
       }),
@@ -171,8 +210,8 @@ class _PasajeroScreenState extends State<PasajeroScreen> {
 
   Widget _buildBody() {
     // Verificar si hay unidades activas
-    final hayActivas = _unidades.any((u) =>
-        u.estado == 'en_ruta' || u.estado == 'retrasada');
+    final hayActivas =
+        _unidades.any((u) => u.estado == 'en_ruta' || u.estado == 'retrasada');
 
     if (!hayActivas && !_cargando) {
       return _SinCamionesActivos(
@@ -254,8 +293,10 @@ class _PasajeroScreenState extends State<PasajeroScreen> {
                       child: _FilaParada(
                         parada: entry.value,
                         esLaProxima: entry.key == _indiceProximaParada(),
-                        minutos: _etasPorParada[entry.value.paradaId.toString()],
-                        estadoEta: _estadoEtaPorParada[entry.value.paradaId.toString()],
+                        minutos:
+                            _etasPorParada[entry.value.paradaId.toString()],
+                        estadoEta: _estadoEtaPorParada[
+                            entry.value.paradaId.toString()],
                         mostrarDivisor: entry.key < _paradas.length - 1,
                       ),
                     )),
@@ -266,8 +307,13 @@ class _PasajeroScreenState extends State<PasajeroScreen> {
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(
-                'Sin estimaciones disponibles. La próxima parada aparecerá cuando la unidad actualice su ubicación.',
-                style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withOpacity(.68), fontSize: 12),
+                _mensajeSinEstimaciones(),
+                style: TextStyle(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .onSurface
+                        .withOpacity(.68),
+                    fontSize: 12),
               ),
             ),
 
@@ -301,6 +347,23 @@ class _PasajeroScreenState extends State<PasajeroScreen> {
       }
     }
     return indice;
+  }
+
+  String _mensajeSinEstimaciones() {
+    if (_estadoEtaPorParada.values.contains('posicion_desactualizada')) {
+      return 'ETA pausada: la última ubicación está desactualizada. Se reanudará cuando llegue una nueva posición.';
+    }
+    if (_estadoEtaPorParada.values.contains('sin_posicion')) {
+      return 'ETA pendiente: el chofer debe iniciar el recorrido con el GPS activo para enviar la primera ubicación.';
+    }
+    if (_estadoEtaPorParada.values.isNotEmpty &&
+        _estadoEtaPorParada.values.every((e) => e == 'parada_ya_pasada')) {
+      return 'La unidad ya pasó por estas paradas en esta vuelta.';
+    }
+    if (_estadoEtaPorParada.values.contains('sin_dato')) {
+      return 'No se pudo calcular la llegada. Se actualizará al recibir datos válidos de la unidad.';
+    }
+    return 'Las llegadas aparecerán cuando haya una unidad activa con ubicación reciente.';
   }
 }
 
@@ -362,8 +425,8 @@ class _SinCamionesActivos extends StatelessWidget {
                   const BusIllustration(showX: true),
                   const SizedBox(height: 20),
                   const Text('Aún no hay recorridos',
-                      style: TextStyle(
-                          fontSize: 20, fontWeight: FontWeight.w800)),
+                      style:
+                          TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
                   const SizedBox(height: 8),
                   const Text(
                     'No hay camiones con un recorrido iniciado.\nEspere a que un camión inicie su recorrido',
@@ -373,8 +436,7 @@ class _SinCamionesActivos extends StatelessWidget {
                   const SizedBox(height: 32),
                   const Text(
                     'Tu sesión permanece abierta.',
-                    style: TextStyle(
-                        fontSize: 12, color: AppTheme.grisTexto),
+                    style: TextStyle(fontSize: 12, color: AppTheme.grisTexto),
                   ),
                 ],
               ),
@@ -459,12 +521,20 @@ class _TarjetaRuta extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final unidadesActivas = unidades.where(
-        (u) => (u.estado == 'en_ruta' || u.estado == 'retrasada') && u.tieneUbicacion
-    ).toList();
-    final ubicacionDesactualizada = unidadesActivas.any(
-      (u) => u.posicionEstaDesactualizada,
-    );
+    final unidadesEnRecorrido = unidades
+        .where((u) => u.estado == 'en_ruta' || u.estado == 'retrasada')
+        .toList();
+    final unidadesConUbicacionActual = unidadesEnRecorrido
+        .where((u) => u.tieneUbicacion && !u.posicionEstaDesactualizada)
+        .toList();
+    final unidadesConUbicacionVieja = unidadesEnRecorrido
+        .where((u) => u.tieneUbicacion && u.posicionEstaDesactualizada)
+        .toList();
+    final unidadesSinUbicacion =
+        unidadesEnRecorrido.where((u) => !u.tieneUbicacion).length;
+    final edadMaxima = unidadesConUbicacionVieja
+        .map((u) => u.posicionAntiguedadSegundos ?? 0)
+        .fold<int>(0, (mayor, edad) => edad > mayor ? edad : mayor);
 
     return Card(
       child: Padding(
@@ -478,30 +548,67 @@ class _TarjetaRuta extends StatelessWidget {
             ),
             const SizedBox(height: 2),
             Text(
-              ubicacionDesactualizada
-                  ? '${unidadesActivas.length} unidad${unidadesActivas.length == 1 ? '' : 'es'} · ubicación desactualizada'
-                  : '${unidadesActivas.length} camión${unidadesActivas.length == 1 ? '' : 'es'} en recorrido',
+              unidadesEnRecorrido.isEmpty
+                  ? 'No hay camiones en recorrido'
+                  : '${unidadesEnRecorrido.length} unidad${unidadesEnRecorrido.length == 1 ? '' : 'es'} en recorrido',
               style: TextStyle(
                 fontSize: 12,
-                color: ubicacionDesactualizada ? AppTheme.rojo : AppTheme.grisTexto,
+                color: unidadesConUbicacionActual.isEmpty &&
+                        unidadesEnRecorrido.isNotEmpty
+                    ? AppTheme.rojo
+                    : AppTheme.grisTexto,
               ),
             ),
             const SizedBox(height: 10),
 
             // Mapa
-            _CroquisRuta(paradas: paradas, unidades: unidadesActivas),
+            _CroquisRuta(
+                paradas: paradas, unidades: unidadesConUbicacionActual),
 
             const SizedBox(height: 8),
+            if (ruta.esSimulada)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 5),
+                child: Text(
+                    'Datos de demostración: las unidades pueden ser simuladas.',
+                    style: TextStyle(fontSize: 11, color: AppTheme.grisTexto)),
+              ),
             Text(
-              ubicacionDesactualizada
-                  ? 'La unidad no ha enviado una ubicación reciente; ETA no disponible.'
-                  : 'Ubicación aproximada por seguridad',
-              style: TextStyle(fontSize: 11, color: AppTheme.grisTexto),
-            ),
+                _mensajeUbicacion(
+                  unidadesEnRecorrido: unidadesEnRecorrido.length,
+                  ubicacionesActuales: unidadesConUbicacionActual.length,
+                  ubicacionesViejas: unidadesConUbicacionVieja.length,
+                  sinUbicacion: unidadesSinUbicacion,
+                  edadMaximaSegundos: edadMaxima,
+                ),
+                style:
+                    const TextStyle(fontSize: 11, color: AppTheme.grisTexto)),
           ],
         ),
       ),
     );
+  }
+
+  String _mensajeUbicacion({
+    required int unidadesEnRecorrido,
+    required int ubicacionesActuales,
+    required int ubicacionesViejas,
+    required int sinUbicacion,
+    required int edadMaximaSegundos,
+  }) {
+    if (unidadesEnRecorrido == 0)
+      return 'No hay unidades activas en esta ruta.';
+    if (ubicacionesActuales > 0) {
+      return 'Ubicación aproximada por seguridad y con el retraso configurado.';
+    }
+    if (ubicacionesViejas > 0) {
+      final minutos = (edadMaximaSegundos / 60).ceil();
+      return 'La última ubicación pública tiene $minutos min; no se calcula ETA hasta recibir una nueva.';
+    }
+    if (sinUbicacion > 0) {
+      return 'La unidad aún no ha enviado su ubicación; el chofer debe iniciar el recorrido con GPS activo.';
+    }
+    return 'Ubicación no disponible; no se puede calcular la llegada todavía.';
   }
 }
 
@@ -525,9 +632,9 @@ class _CroquisRuta extends StatelessWidget {
     return indices.map((i) => paradas[i]).toList();
   }
 
-  int _indiceCamion(List<ParadaModel> principales) {
+  int? _indiceCamion(List<ParadaModel> principales) {
     final camion = unidades.where((u) => u.tieneUbicacion).firstOrNull;
-    if (camion == null || principales.isEmpty) return 0;
+    if (camion == null || principales.isEmpty) return null;
     var indice = 0;
     var distanciaMenor = double.infinity;
     for (var i = 0; i < principales.length; i++) {
@@ -554,6 +661,7 @@ class _CroquisRuta extends StatelessWidget {
           painter: _CroquisRutaPainter(
             paradas: principales,
             indiceCamion: _indiceCamion(principales),
+            oscuro: Theme.of(context).brightness == Brightness.dark,
           ),
         ),
       ),
@@ -563,13 +671,23 @@ class _CroquisRuta extends StatelessWidget {
 
 class _CroquisRutaPainter extends CustomPainter {
   final List<ParadaModel> paradas;
-  final int indiceCamion;
+  final int? indiceCamion;
+  final bool oscuro;
 
-  const _CroquisRutaPainter({required this.paradas, required this.indiceCamion});
+  const _CroquisRutaPainter({
+    required this.paradas,
+    required this.indiceCamion,
+    required this.oscuro,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFFF0F3F5));
+    final fondo = oscuro ? const Color(0xFF252A34) : const Color(0xFFF0F3F5);
+    final haloLinea =
+        oscuro ? const Color(0xFF5B343B) : const Color(0xFFF7C9CD);
+    final colorEtiqueta = oscuro ? const Color(0xFFD5DCE6) : AppTheme.grisTexto;
+    final fondoParada = oscuro ? const Color(0xFF1A1D24) : Colors.white;
+    canvas.drawRect(Offset.zero & size, Paint()..color = fondo);
     if (paradas.isEmpty) return;
 
     final posiciones = List<Offset>.generate(paradas.length, (i) {
@@ -588,14 +706,15 @@ class _CroquisRutaPainter extends CustomPainter {
         path.lineTo(actual.dx, actual.dy);
       } else {
         final curvaX = (anterior.dx + actual.dx) / 2;
-        path.cubicTo(curvaX, anterior.dy, curvaX, actual.dy, actual.dx, actual.dy);
+        path.cubicTo(
+            curvaX, anterior.dy, curvaX, actual.dy, actual.dx, actual.dy);
       }
     }
 
     canvas.drawPath(
       path,
       Paint()
-        ..color = const Color(0xFFF7C9CD)
+        ..color = haloLinea
         ..strokeWidth = 9
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round
@@ -613,7 +732,7 @@ class _CroquisRutaPainter extends CustomPainter {
 
     for (var i = 0; i < posiciones.length; i++) {
       final point = posiciones[i];
-      canvas.drawCircle(point, 8.5, Paint()..color = Colors.white);
+      canvas.drawCircle(point, 8.5, Paint()..color = fondoParada);
       canvas.drawCircle(
         point,
         8.5,
@@ -627,8 +746,8 @@ class _CroquisRutaPainter extends CustomPainter {
       final label = TextPainter(
         text: TextSpan(
           text: '${paradas[i].orden} · $name',
-          style: const TextStyle(
-            color: AppTheme.grisTexto,
+          style: TextStyle(
+            color: colorEtiqueta,
             fontSize: 10,
             fontWeight: FontWeight.w500,
           ),
@@ -637,18 +756,17 @@ class _CroquisRutaPainter extends CustomPainter {
         ellipsis: '…',
         textDirection: TextDirection.ltr,
       )..layout(maxWidth: size.width * .24);
-      final labelY = i < (posiciones.length / 2).ceil()
-          ? point.dy + 15
-          : point.dy - 27;
+      final labelY =
+          i < (posiciones.length / 2).ceil() ? point.dy + 15 : point.dy - 27;
       final labelX = (point.dx - label.width / 2)
           .clamp(4.0, size.width - label.width - 4.0)
           .toDouble();
       label.paint(canvas, Offset(labelX, labelY));
     }
 
-    final busPoint = posiciones[
-      indiceCamion.clamp(0, posiciones.length - 1).toInt()
-    ];
+    if (indiceCamion == null) return;
+    final busPoint =
+        posiciones[indiceCamion!.clamp(0, posiciones.length - 1).toInt()];
     final busCenter = Offset(busPoint.dx, busPoint.dy - 37);
     canvas.drawCircle(busCenter, 25, Paint()..color = AppTheme.rojoClarito);
     canvas.drawCircle(busCenter, 17, Paint()..color = AppTheme.rojo);
@@ -664,7 +782,10 @@ class _CroquisRutaPainter extends CustomPainter {
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-    busGlyph.paint(canvas, Offset(busCenter.dx - busGlyph.width / 2, busCenter.dy - busGlyph.height / 2));
+    busGlyph.paint(
+        canvas,
+        Offset(busCenter.dx - busGlyph.width / 2,
+            busCenter.dy - busGlyph.height / 2));
   }
 
   String _nombreCorto(ParadaModel parada) {
@@ -677,7 +798,9 @@ class _CroquisRutaPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _CroquisRutaPainter oldDelegate) =>
-      oldDelegate.paradas != paradas || oldDelegate.indiceCamion != indiceCamion;
+      oldDelegate.paradas != paradas ||
+      oldDelegate.indiceCamion != indiceCamion ||
+      oldDelegate.oscuro != oscuro;
 }
 
 class _FilaParada extends StatelessWidget {
@@ -712,69 +835,92 @@ class _FilaParada extends StatelessWidget {
           ),
           child: Row(
             children: [
-          Container(
-            width: 16,
-            height: 16,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: esLaProxima ? AppTheme.rojo : Colors.transparent,
-              border: Border.all(
-                color: esLaProxima ? AppTheme.rojo : (oscuro ? Colors.white54 : Colors.grey.shade400),
-                width: 2,
+              Container(
+                width: 16,
+                height: 16,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: esLaProxima ? AppTheme.rojo : Colors.transparent,
+                  border: Border.all(
+                    color: esLaProxima
+                        ? AppTheme.rojo
+                        : (oscuro ? Colors.white54 : Colors.grey.shade400),
+                    width: 2,
+                  ),
+                ),
               ),
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Text(
-              parada.nombre,
-              style: TextStyle(
-                fontWeight:
-                    esLaProxima ? FontWeight.w700 : FontWeight.w400,
+              const SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  parada.nombre,
+                  style: TextStyle(
+                    fontWeight: esLaProxima ? FontWeight.w700 : FontWeight.w400,
+                  ),
+                ),
               ),
-            ),
-          ),
-          if (esLaProxima) ...[
-            const SizedBox(width: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              decoration: BoxDecoration(color: AppTheme.rojo, borderRadius: BorderRadius.circular(10)),
-              child: const Text('PRÓXIMA', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w700)),
-            ),
-            const SizedBox(width: 6),
-          ],
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 240),
-            switchInCurve: Curves.easeOutCubic,
-            transitionBuilder: (child, animation) => FadeTransition(
-              opacity: animation,
-              child: SlideTransition(
-                position: Tween<Offset>(begin: const Offset(0, .12), end: Offset.zero).animate(animation),
-                child: child,
-              ),
-            ),
-            child: minutos != null
-                ? Text(
-                    '$minutos min',
-                    key: ValueKey('eta-$minutos'),
-                    style: TextStyle(fontWeight: FontWeight.w700, color: esLaProxima ? AppTheme.rojo : colorTexto),
-                  )
-                : estadoEta == 'parada_ya_pasada'
-                    ? const Row(
-                        key: ValueKey('eta-pasada'),
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.check_circle_outline, size: 15, color: AppTheme.grisTexto),
-                          SizedBox(width: 5),
-                          Text('La unidad ya pasó', style: TextStyle(color: AppTheme.grisTexto, fontSize: 13)),
-                        ],
+              if (esLaProxima) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  decoration: BoxDecoration(
+                      color: AppTheme.rojo,
+                      borderRadius: BorderRadius.circular(10)),
+                  child: const Text('PRÓXIMA',
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 9,
+                          fontWeight: FontWeight.w700)),
+                ),
+                const SizedBox(width: 6),
+              ],
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 240),
+                switchInCurve: Curves.easeOutCubic,
+                transitionBuilder: (child, animation) => FadeTransition(
+                  opacity: animation,
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                            begin: const Offset(0, .12), end: Offset.zero)
+                        .animate(animation),
+                    child: child,
+                  ),
+                ),
+                child: minutos != null
+                    ? Text(
+                        '$minutos min',
+                        key: ValueKey('eta-$minutos'),
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: esLaProxima ? AppTheme.rojo : colorTexto),
                       )
-                    : Text(
-                        'Sin dato',
-                        key: const ValueKey('eta-sin-dato'),
-                        style: TextStyle(color: colorTexto.withOpacity(.62), fontSize: 13),
-                      ),
-          ),
+                    : estadoEta == 'parada_ya_pasada'
+                        ? const Row(
+                            key: ValueKey('eta-pasada'),
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.check_circle_outline,
+                                  size: 15, color: AppTheme.grisTexto),
+                              SizedBox(width: 5),
+                              Text('La unidad ya pasó',
+                                  style: TextStyle(
+                                      color: AppTheme.grisTexto, fontSize: 13)),
+                            ],
+                          )
+                        : Text(
+                            switch (estadoEta) {
+                              'posicion_desactualizada' => 'Ubicación vieja',
+                              'sin_posicion' => 'Esperando GPS',
+                              'unidad_sin_servicio' => 'Sin servicio',
+                              'sin_dato' => 'No disponible',
+                              _ => '—',
+                            },
+                            key: ValueKey('eta-${estadoEta ?? 'sin-dato'}'),
+                            style: TextStyle(
+                                color: colorTexto.withOpacity(.62),
+                                fontSize: 13),
+                          ),
+              ),
             ],
           ),
         ),
@@ -796,11 +942,12 @@ class _AvisoChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final oscuro = Theme.of(context).brightness == Brightness.dark;
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: AppTheme.rojoClarito,
+        color: oscuro ? const Color(0xFF3A2024) : AppTheme.rojoClarito,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: AppTheme.rojo.withOpacity(0.3)),
       ),

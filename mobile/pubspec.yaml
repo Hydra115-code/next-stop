@@ -18,6 +18,7 @@ dependencies:
   # Mapas (OpenStreetMap, gratis)
   flutter_map: ^6.1.0
   latlong2: ^0.9.1
+  geolocator: 14.0.2
 
   # UI
   cached_network_image: ^3.3.1

@@ -9,7 +9,7 @@ function listarUnidades(req, res) {
     const db = obtenerDB();
     const unidades = db.prepare(`
         SELECT
-            u.unidad_id, u.numero_economico, u.estado, u.estado_actualizado_en, u.es_simulada,
+            u.unidad_id, u.numero_economico, u.placa, u.numero_serie, u.estado, u.estado_actualizado_en, u.es_simulada, u.turno, u.hora_salida,
             r.ruta_id, r.clave AS ruta_clave, r.esta_activa AS ruta_esta_activa,
             usr.usuario_id AS chofer_id, usr.nombre_completo AS chofer_nombre,
             vp.capturada_en AS posicion_capturada_en,
@@ -22,116 +22,6 @@ function listarUnidades(req, res) {
     `).all();
 
     return res.json(unidades);
-}
-
-// GET /panel/choferes — incluye la unidad actual para ofrecer solo choferes disponibles.
-function listarChoferes(req, res) {
-    const db = obtenerDB();
-    const choferes = db.prepare(`
-        SELECT u.usuario_id, u.nombre_completo, u.correo,
-               un.unidad_id AS unidad_asignada_id,
-               un.numero_economico AS unidad_asignada
-        FROM usuario u
-        LEFT JOIN unidad un ON un.chofer_asignado_id = u.usuario_id
-        WHERE u.rol = 'chofer' AND u.esta_activo = 1
-        ORDER BY u.nombre_completo
-    `).all();
-    return res.json(choferes);
-}
-
-// PATCH /panel/unidades/:unidad_id/chofer
-function asignarChofer(req, res) {
-    const unidadId = Number(req.params.unidad_id);
-    const choferId = req.body.chofer_asignado_id;
-    if (!Number.isInteger(unidadId) || unidadId <= 0) {
-        return res.status(422).json({ error: 'Unidad inválida' });
-    }
-    if (choferId !== null && choferId !== undefined && (!Number.isInteger(choferId) || choferId <= 0)) {
-        return res.status(422).json({ error: 'Chofer inválido' });
-    }
-
-    const db = obtenerDB();
-    const unidad = db.prepare(`
-        SELECT unidad_id, chofer_asignado_id FROM unidad WHERE unidad_id = ?
-    `).get(unidadId);
-    if (!unidad) return res.status(404).json({ error: 'Unidad no encontrada' });
-
-    if (choferId != null) {
-        const chofer = db.prepare(`
-            SELECT usuario_id FROM usuario
-            WHERE usuario_id = ? AND rol = 'chofer' AND esta_activo = 1
-        `).get(choferId);
-        if (!chofer) return res.status(422).json({ error: 'El usuario seleccionado no es un chofer activo' });
-        const otraUnidad = db.prepare(`
-            SELECT numero_economico FROM unidad
-            WHERE chofer_asignado_id = ? AND unidad_id <> ?
-        `).get(choferId, unidadId);
-        if (otraUnidad) {
-            return res.status(409).json({ error: `El chofer ya está asignado a ${otraUnidad.numero_economico}` });
-        }
-    }
-
-    const nuevoChoferId = choferId ?? null;
-    db.exec('BEGIN');
-    try {
-        db.prepare(`
-            INSERT INTO bitacora (usuario_id, tabla_afectada, registro_id, accion, valor_anterior, valor_nuevo)
-            VALUES (?, 'unidad', ?, 'modificar', ?, ?)
-        `).run(
-            req.usuario.usuario_id,
-            unidadId,
-            JSON.stringify({ chofer_asignado_id: unidad.chofer_asignado_id }),
-            JSON.stringify({ chofer_asignado_id: nuevoChoferId }),
-        );
-        db.prepare('UPDATE unidad SET chofer_asignado_id = ? WHERE unidad_id = ?')
-            .run(nuevoChoferId, unidadId);
-        db.exec('COMMIT');
-        return res.json({ unidad_id: unidadId, chofer_asignado_id: nuevoChoferId });
-    } catch (err) {
-        db.exec('ROLLBACK');
-        if ((err.message || '').includes('UNIQUE')) {
-            return res.status(409).json({ error: 'El chofer ya está asignado a otra unidad' });
-        }
-        if ((err.message || '').includes('EL_USUARIO_NO_ES_CHOFER_ACTIVO')) {
-            return res.status(422).json({ error: 'El usuario seleccionado no es un chofer activo' });
-        }
-        throw err;
-    }
-}
-
-// PATCH /panel/unidades/:unidad_id/estado
-function cambiarEstadoUnidad(req, res) {
-    const { estado } = req.body;
-    const estadosValidos = ['en_ruta', 'retrasada', 'fuera_de_servicio', 'recorrido_finalizado'];
-
-    if (!estado || !estadosValidos.includes(estado)) {
-        return res.status(422).json({ error: `Estado inválido. Valores: ${estadosValidos.join(', ')}` });
-    }
-
-    const db = obtenerDB();
-    const unidad = db.prepare('SELECT unidad_id, estado FROM unidad WHERE unidad_id = ?').get(req.params.unidad_id);
-    if (!unidad) return res.status(404).json({ error: 'Unidad no encontrada' });
-
-    db.exec('BEGIN');
-    try {
-        db.prepare(`
-            INSERT INTO bitacora (usuario_id, tabla_afectada, registro_id, accion, valor_anterior, valor_nuevo)
-            VALUES (?, 'unidad', ?, 'cambiar_estado', ?, ?)
-        `).run(
-            req.usuario.usuario_id,
-            unidad.unidad_id,
-            JSON.stringify({ estado: unidad.estado }),
-            JSON.stringify({ estado }),
-        );
-
-        db.prepare('UPDATE unidad SET estado = ? WHERE unidad_id = ?').run(estado, unidad.unidad_id);
-
-        db.exec('COMMIT');
-        return res.json({ unidad_id: unidad.unidad_id, estado });
-    } catch (err) {
-        db.exec('ROLLBACK');
-        throw err;
-    }
 }
 
 // ─── AVISOS ──────────────────────────────────────────────────────────────────
@@ -241,9 +131,6 @@ function eliminarAviso(req, res) {
 
 module.exports = {
     listarUnidades,
-    listarChoferes,
-    asignarChofer,
-    cambiarEstadoUnidad,
     listarAvisos,
     crearAviso,
     cambiarPublicacion,

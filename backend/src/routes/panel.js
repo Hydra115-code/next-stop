@@ -10,9 +10,6 @@ router.use(autenticar, soloRoles('administrador', 'operador'));
 
 // Unidades
 router.get('/unidades',                             c.listarUnidades);
-router.get('/choferes',                             c.listarChoferes);
-router.patch('/unidades/:unidad_id/chofer',         c.asignarChofer);
-router.patch('/unidades/:unidad_id/estado',         c.cambiarEstadoUnidad);
 
 // Avisos
 router.get('/avisos',                               c.listarAvisos);

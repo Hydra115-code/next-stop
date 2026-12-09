@@ -42,8 +42,7 @@ class UnidadPublicaModel {
         latitud: (j['latitud'] as num?)?.toDouble(),
         longitud: (j['longitud'] as num?)?.toDouble(),
         posicionCapturadaEn: j['posicion_capturada_en'] as int?,
-        posicionAntiguedadSegundos:
-            j['posicion_antiguedad_segundos'] as int?,
+        posicionAntiguedadSegundos: j['posicion_antiguedad_segundos'] as int?,
         posicionEstaDesactualizada:
             (j['posicion_esta_desactualizada'] as int?) == 1,
       );
@@ -53,11 +52,16 @@ class UnidadPublicaModel {
   /// Texto legible del estado para mostrar en la UI.
   String get estadoTexto {
     switch (estado) {
-      case 'en_ruta':              return 'En recorrido';
-      case 'retrasada':            return 'Retrasada';
-      case 'fuera_de_servicio':    return 'Fuera de servicio';
-      case 'recorrido_finalizado': return 'Recorrido finalizado';
-      default:                     return estado;
+      case 'en_ruta':
+        return 'En recorrido';
+      case 'retrasada':
+        return 'Retrasada';
+      case 'fuera_de_servicio':
+        return 'Fuera de servicio';
+      case 'recorrido_finalizado':
+        return 'Recorrido finalizado';
+      default:
+        return estado;
     }
   }
 }
@@ -70,6 +74,8 @@ class UnidadChoferModel {
   final int? rutaId;
   final String? rutaClave;
   final String? rutaNombre;
+  final String? turno;
+  final String? horaSalida;
 
   const UnidadChoferModel({
     required this.unidadId,
@@ -79,6 +85,8 @@ class UnidadChoferModel {
     this.rutaId,
     this.rutaClave,
     this.rutaNombre,
+    this.turno,
+    this.horaSalida,
   });
 
   factory UnidadChoferModel.fromJson(Map<String, dynamic> j) =>
@@ -90,6 +98,8 @@ class UnidadChoferModel {
         rutaId: j['ruta_id'] as int?,
         rutaClave: j['ruta_clave'] as String?,
         rutaNombre: j['ruta_nombre'] as String?,
+        turno: j['turno'] as String?,
+        horaSalida: j['hora_salida'] as String?,
       );
 }
 

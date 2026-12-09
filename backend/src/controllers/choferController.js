@@ -7,7 +7,7 @@ function obtenerMiUnidad(req, res) {
     const db = obtenerDB();
     const unidad = db.prepare(`
         SELECT
-            u.unidad_id, u.numero_economico, u.estado, u.estado_actualizado_en,
+            u.unidad_id, u.numero_economico, u.estado, u.estado_actualizado_en, u.turno, u.hora_salida,
             r.ruta_id, r.clave AS ruta_clave, r.nombre AS ruta_nombre
         FROM unidad u
         LEFT JOIN ruta r ON r.ruta_id = u.ruta_id
@@ -63,10 +63,10 @@ function enviarPosicion(req, res) {
 // Body: { estado }
 function cambiarEstado(req, res) {
     const { estado } = req.body;
-    const estadosValidos = ['en_ruta', 'retrasada', 'fuera_de_servicio', 'recorrido_finalizado'];
+    const estadosValidos = ['en_ruta', 'recorrido_finalizado'];
 
     if (!estado || !estadosValidos.includes(estado)) {
-        return res.status(422).json({ error: `Estado inválido. Valores permitidos: ${estadosValidos.join(', ')}` });
+        return res.status(422).json({ error: 'El chofer solo puede iniciar o finalizar su recorrido' });
     }
 
     const db = obtenerDB();
@@ -75,6 +75,12 @@ function cambiarEstado(req, res) {
     const unidad = db.prepare('SELECT unidad_id, estado FROM unidad WHERE chofer_asignado_id = ?').get(req.usuario.usuario_id);
     if (!unidad) {
         return res.status(409).json({ error: 'No tienes una unidad asignada' });
+    }
+
+    const puedeIniciar = estado === 'en_ruta' && unidad.estado === 'fuera_de_servicio';
+    const puedeFinalizar = estado === 'recorrido_finalizado' && ['en_ruta', 'retrasada'].includes(unidad.estado);
+    if (!puedeIniciar && !puedeFinalizar) {
+        return res.status(409).json({ error: 'El recorrido ya está en ese estado o no permite ese cambio' });
     }
 
     db.exec('BEGIN');

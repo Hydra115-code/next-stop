@@ -8,7 +8,6 @@ import '../models/unidad_model.dart';
 import '../models/aviso_model.dart';
 import '../models/usuario_model.dart';
 import '../models/unidad_panel_model.dart';
-import '../models/chofer_panel_model.dart';
 import '../models/aviso_panel_model.dart';
 
 /// Excepción tipada para errores de la API.
@@ -31,7 +30,9 @@ class ApiService {
     required String body,
   }) async {
     try {
-      return await http.post(uri, headers: headers, body: body).timeout(_timeout);
+      return await http
+          .post(uri, headers: headers, body: body)
+          .timeout(_timeout);
     } on SocketException {
       throw const ApiException(
         0,
@@ -43,7 +44,8 @@ class ApiService {
         'El servidor tardó demasiado. Verifica que el backend esté activo.',
       );
     } on HttpException {
-      throw const ApiException(0, 'No se pudo completar la conexión con el servidor.');
+      throw const ApiException(
+          0, 'No se pudo completar la conexión con el servidor.');
     }
   }
 
@@ -78,10 +80,50 @@ class ApiService {
     );
   }
 
-  Future<void> cambiarContrasena(String token, String actual, String nueva) async {
-    final r = await http.patch(Uri.parse('$_base/auth/contrasena'), headers: _headers(token),
-      body: jsonEncode({'contrasena_actual': actual, 'contrasena_nueva': nueva}));
+  Future<UsuarioModel> obtenerPerfil(String token) async {
+    final r = await http
+        .get(Uri.parse('$_base/auth/perfil'), headers: _headers(token))
+        .timeout(_timeout);
+    return UsuarioModel.fromJson(
+      _parse(r) as Map<String, dynamic>,
+      token,
+    );
+  }
+
+  Future<void> cambiarContrasena(
+      String token, String actual, String nueva) async {
+    final r = await http.patch(Uri.parse('$_base/auth/contrasena'),
+        headers: _headers(token),
+        body: jsonEncode(
+            {'contrasena_actual': actual, 'contrasena_nueva': nueva}));
     _parse(r);
+  }
+
+  Future<void> solicitarRecuperacion(String identificador) async {
+    final r = await _post(Uri.parse('$_base/auth/recuperar'),
+        headers: _headers(),
+        body: jsonEncode({'identificador': identificador}));
+    _parse(r);
+  }
+
+  Future<void> restablecerContrasena(
+      {required String identificador,
+      required String codigo,
+      required String nueva}) async {
+    final r = await _post(Uri.parse('$_base/auth/restablecer'),
+        headers: _headers(),
+        body: jsonEncode({
+          'identificador': identificador,
+          'codigo': codigo,
+          'contrasena_nueva': nueva
+        }));
+    _parse(r);
+  }
+
+  Future<void> eliminarCuenta(String token, String contrasena) async {
+    final r = await http.delete(Uri.parse('$_base/auth/cuenta'),
+        headers: _headers(token), body: jsonEncode({'contrasena': contrasena}));
+    if (r.statusCode != 204) _parse(r);
   }
 
   Future<UsuarioModel> registro({
@@ -89,6 +131,7 @@ class ApiService {
     required String nombreUsuario,
     required String correo,
     required String contrasena,
+    required bool aceptaTerminos,
   }) async {
     final r = await _post(
       Uri.parse('$_base/auth/registro'),
@@ -98,6 +141,7 @@ class ApiService {
         'nombre_usuario': nombreUsuario,
         'correo': correo,
         'contrasena': contrasena,
+        'acepta_terminos': aceptaTerminos,
       }),
     );
     // El registro devuelve el usuario sin token; hacemos login acto seguido
@@ -110,7 +154,9 @@ class ApiService {
   Future<List<RutaModel>> listarRutas() async {
     final r = await http.get(Uri.parse('$_base/rutas'), headers: _headers());
     final list = _parse(r) as List<dynamic>;
-    return list.map((e) => RutaModel.fromJson(e as Map<String, dynamic>)).toList();
+    return list
+        .map((e) => RutaModel.fromJson(e as Map<String, dynamic>))
+        .toList();
   }
 
   Future<List<ParadaModel>> listarParadas(int rutaId) async {
@@ -119,7 +165,9 @@ class ApiService {
       headers: _headers(),
     );
     final list = _parse(r) as List<dynamic>;
-    return list.map((e) => ParadaModel.fromJson(e as Map<String, dynamic>)).toList();
+    return list
+        .map((e) => ParadaModel.fromJson(e as Map<String, dynamic>))
+        .toList();
   }
 
   Future<List<PuntoTrazo>> obtenerTrazo(int rutaId) async {
@@ -128,7 +176,9 @@ class ApiService {
       headers: _headers(),
     );
     final list = _parse(r) as List<dynamic>;
-    return list.map((e) => PuntoTrazo.fromJson(e as Map<String, dynamic>)).toList();
+    return list
+        .map((e) => PuntoTrazo.fromJson(e as Map<String, dynamic>))
+        .toList();
   }
 
   Future<List<UnidadPublicaModel>> listarUnidadesDeRuta(int rutaId) async {
@@ -148,7 +198,9 @@ class ApiService {
       headers: _headers(),
     );
     final list = _parse(r) as List<dynamic>;
-    return list.map((e) => AvisoModel.fromJson(e as Map<String, dynamic>)).toList();
+    return list
+        .map((e) => AvisoModel.fromJson(e as Map<String, dynamic>))
+        .toList();
   }
 
   Future<EtaModel> obtenerEta(int unidadId, int paradaId) async {
@@ -212,37 +264,6 @@ class ApiService {
         .toList();
   }
 
-  Future<void> cambiarEstadoUnidadPanel(
-      String token, int unidadId, String estado) async {
-    final r = await http.patch(
-      Uri.parse('$_base/panel/unidades/$unidadId/estado'),
-      headers: _headers(token),
-      body: jsonEncode({'estado': estado}),
-    );
-    _parse(r);
-  }
-
-  Future<List<ChoferPanelModel>> listarChoferesPanel(String token) async {
-    final r = await http.get(
-      Uri.parse('$_base/panel/choferes'),
-      headers: _headers(token),
-    );
-    final list = _parse(r) as List<dynamic>;
-    return list
-        .map((e) => ChoferPanelModel.fromJson(e as Map<String, dynamic>))
-        .toList();
-  }
-
-  Future<void> asignarChoferUnidadPanel(
-      String token, int unidadId, int? choferId) async {
-    final r = await http.patch(
-      Uri.parse('$_base/panel/unidades/$unidadId/chofer'),
-      headers: _headers(token),
-      body: jsonEncode({'chofer_asignado_id': choferId}),
-    );
-    _parse(r);
-  }
-
   Future<List<AvisoPanelModel>> listarAvisosPanel(String token) async {
     final r = await http.get(
       Uri.parse('$_base/panel/avisos'),
@@ -298,12 +319,14 @@ class ApiService {
   // ── ADMINISTRACIÓN ────────────────────────────────────────────────────────
 
   Future<List<Map<String, dynamic>>> listarRutasAdmin(String token) async {
-    final r = await http.get(Uri.parse('$_base/admin/rutas'), headers: _headers(token));
+    final r = await http.get(Uri.parse('$_base/admin/rutas'),
+        headers: _headers(token));
     return (_parse(r) as List<dynamic>).cast<Map<String, dynamic>>();
   }
 
   Future<List<Map<String, dynamic>>> listarUsuariosAdmin(String token) async {
-    final r = await http.get(Uri.parse('$_base/admin/usuarios'), headers: _headers(token));
+    final r = await http.get(Uri.parse('$_base/admin/usuarios'),
+        headers: _headers(token));
     return (_parse(r) as List<dynamic>).cast<Map<String, dynamic>>();
   }
 
@@ -326,7 +349,8 @@ class ApiService {
     _parse(r);
   }
 
-  Future<void> cambiarActivacionUsuarioAdmin(String token, int id, bool activo) async {
+  Future<void> cambiarActivacionUsuarioAdmin(
+      String token, int id, bool activo) async {
     final r = await http.patch(
       Uri.parse('$_base/admin/usuarios/$id'),
       headers: _headers(token),
@@ -353,31 +377,71 @@ class ApiService {
     _parse(r);
   }
 
+  Future<void> eliminarRutaAdmin(String token, int id) async {
+    final r = await http.delete(
+      Uri.parse('$_base/admin/rutas/$id'),
+      headers: _headers(token),
+    );
+    if (r.statusCode != 204) _parse(r);
+  }
+
+  Future<void> asignarUnidadARutaAdmin({
+    required String token,
+    required int rutaId,
+    required int unidadId,
+    int? choferId,
+    String? horaSalida,
+  }) async {
+    final r = await http.patch(
+      Uri.parse('$_base/admin/rutas/$rutaId/asignaciones'),
+      headers: _headers(token),
+      body: jsonEncode({
+        'unidad_id': unidadId,
+        'chofer_asignado_id': choferId,
+        'hora_salida': horaSalida,
+      }),
+    );
+    _parse(r);
+  }
+
+  Future<void> retirarUnidadDeRutaAdmin(
+      String token, int rutaId, int unidadId) async {
+    final r = await http.delete(
+      Uri.parse('$_base/admin/rutas/$rutaId/unidades/$unidadId'),
+      headers: _headers(token),
+    );
+    _parse(r);
+  }
+
   Future<void> crearUnidadAdmin({
     required String token,
     required String numero,
-    int? rutaId,
-    int? choferId,
+    required String placa,
+    required String numeroSerie,
   }) async {
     final r = await http.post(
       Uri.parse('$_base/admin/unidades'),
       headers: _headers(token),
       body: jsonEncode({
         'numero_economico': numero,
-        'ruta_id': rutaId,
-        'chofer_asignado_id': choferId,
+        'placa': placa,
+        'numero_serie': numeroSerie,
         'es_simulada': 1,
       }),
     );
     _parse(r);
   }
 
-  Future<void> cambiarRutaUnidadAdmin(String token, int unidadId, int? rutaId) async {
-    final r = await http.patch(
-      Uri.parse('$_base/admin/unidades/$unidadId/ruta'),
-      headers: _headers(token),
-      body: jsonEncode({'ruta_id': rutaId}),
-    );
+  Future<void> actualizarIdentificacionUnidadAdmin(String token, int id,
+      String numeroEconomico, String placa, String numeroSerie) async {
+    final r =
+        await http.patch(Uri.parse('$_base/admin/unidades/$id/identificacion'),
+            headers: _headers(token),
+            body: jsonEncode({
+              'numero_economico': numeroEconomico,
+              'placa': placa,
+              'numero_serie': numeroSerie,
+            }));
     _parse(r);
   }
 }

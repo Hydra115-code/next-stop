@@ -65,6 +65,7 @@ CREATE TABLE usuario (
     nombre_usuario   TEXT    COLLATE NOCASE,
     correo           TEXT    NOT NULL UNIQUE COLLATE NOCASE
                              CHECK (correo LIKE '%_@_%._%'),
+    terminos_aceptados_en TEXT,
     hash_contrasena  TEXT    NOT NULL,      -- bcrypt/argon2
     rol              TEXT    NOT NULL
                              CHECK (rol IN ('administrador', 'operador', 'chofer', 'pasajero')),
@@ -73,6 +74,20 @@ CREATE TABLE usuario (
     creado_en        INTEGER NOT NULL DEFAULT (unixepoch()),
     actualizado_en   INTEGER NOT NULL DEFAULT (unixepoch())
 ) STRICT;
+
+CREATE TABLE restablecimiento_contrasena (
+    restablecimiento_id INTEGER PRIMARY KEY,
+    usuario_id INTEGER NOT NULL REFERENCES usuario (usuario_id) ON DELETE CASCADE,
+    codigo_hash TEXT NOT NULL,
+    expira_en INTEGER NOT NULL,
+    intentos INTEGER NOT NULL DEFAULT 0 CHECK (intentos BETWEEN 0 AND 5),
+    usado_en INTEGER,
+    enviado_en INTEGER,
+    creado_en INTEGER NOT NULL DEFAULT (unixepoch())
+) STRICT;
+
+CREATE INDEX indice_restablecimiento_usuario
+    ON restablecimiento_contrasena (usuario_id, creado_en DESC);
 
 CREATE UNIQUE INDEX indice_usuario_nombre_usuario
     ON usuario (nombre_usuario COLLATE NOCASE)
@@ -129,8 +144,12 @@ CREATE TABLE parada (
 CREATE TABLE unidad (
     unidad_id              INTEGER PRIMARY KEY,
     numero_economico       TEXT    NOT NULL UNIQUE,
+    placa                  TEXT    COLLATE NOCASE,
+    numero_serie           TEXT    COLLATE NOCASE,
     ruta_id                INTEGER REFERENCES ruta (ruta_id) ON DELETE SET NULL,
                                    -- NULL: sin ruta, no aparece en vistas publicas
+    turno                  TEXT CHECK (turno IS NULL OR turno IN ('matutino', 'vespertino')),
+                                   -- Un chofer por ruta y turno.
     chofer_asignado_id     INTEGER UNIQUE REFERENCES usuario (usuario_id) ON DELETE SET NULL,
                                    -- un chofer por unidad y una unidad por chofer;
                                    -- trigger exige rol chofer y cuenta activa
@@ -145,6 +164,15 @@ CREATE TABLE unidad (
 ) STRICT;
 
 CREATE INDEX indice_unidad_por_ruta ON unidad (ruta_id);
+
+CREATE UNIQUE INDEX indice_unidad_placa
+    ON unidad (placa COLLATE NOCASE) WHERE placa IS NOT NULL AND trim(placa) <> '';
+CREATE UNIQUE INDEX indice_unidad_numero_serie
+    ON unidad (numero_serie COLLATE NOCASE) WHERE numero_serie IS NOT NULL AND trim(numero_serie) <> '';
+
+CREATE UNIQUE INDEX indice_unidad_ruta_turno_chofer
+    ON unidad (ruta_id, turno)
+    WHERE ruta_id IS NOT NULL AND turno IS NOT NULL AND chofer_asignado_id IS NOT NULL;
 
 
 -- -----------------------------------------------------------------------------

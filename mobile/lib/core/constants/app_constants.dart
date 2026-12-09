@@ -8,13 +8,15 @@ class AppConstants {
   static const String baseUrl = 'http://10.0.2.2:3000';
 
   // ── Storage keys ─────────────────────────────────────────────────────────
-  static const String keyToken          = 'nextstop_token';
-  static const String keyUserId         = 'nextstop_user_id';
-  static const String keyUserName       = 'nextstop_user_name';
-  static const String keyUserRol        = 'nextstop_user_rol';
+  static const String keyToken = 'nextstop_token';
+  static const String keyUserId = 'nextstop_user_id';
+  static const String keyUserName = 'nextstop_user_name';
+  static const String keyUserUsername = 'nextstop_user_username';
+  static const String keyUserEmail = 'nextstop_user_email';
+  static const String keyUserRol = 'nextstop_user_rol';
   static const String keyUnidadAsignada = 'nextstop_unidad_id';
 
   // ── Intervalos de refresco ────────────────────────────────────────────────
   static const Duration refrescoPosicion = Duration(seconds: 15);
-  static const Duration refrescoEstado   = Duration(seconds: 20);
+  static const Duration refrescoEstado = Duration(seconds: 20);
 }

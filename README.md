@@ -167,7 +167,7 @@ GET http://localhost:3000/health
 → { "estado": "ok", "hora": "2026-12-05T..." }
 ```
 
-En modo desarrollo, `npm run dev` actualiza las posiciones simuladas de las unidades activas cada 15 segundos. La API pública solo muestra una posición después del retraso de seguridad configurado (2 minutos por defecto). En producción, las posiciones deben enviarse desde la unidad mediante `POST /chofer/posiciones`.
+En modo desarrollo, `npm run dev` actualiza las posiciones de demostración cada 15 segundos. La API pública publica la última posición con 2 minutos de retraso y una precisión aproximada de 110 metros. En la app del chofer, el GPS se envía cada 15 segundos mientras el recorrido está activo y NextStop permanece abierto. Al pasar a segundo plano se pausa el envío; el seguimiento continuo en segundo plano requiere una implementación nativa adicional.
 
 ---
 
@@ -203,7 +203,7 @@ flutter run
 flutter run -d emulator-5554
 ```
 
-Al iniciar sesión, la app abre el portal según el rol: pasajero, chofer o panel del personal (operador/administrador). El panel permite cambiar el estado de unidades y crear, publicar o eliminar avisos.
+Al iniciar sesión, la app abre el portal según el rol: pasajero, chofer o panel del personal. El chofer inicia/finaliza su recorrido y, con permiso GPS, comparte la ubicación. El estado no se cambia manualmente desde el panel. El administrador administra rutas, asigna unidad/chofer/hora de salida y gestiona avisos; el operador consulta unidades y gestiona avisos.
 
 ### 5.4 Compilar APK de debug para instalar en dispositivo
 
@@ -232,6 +232,8 @@ Todas las cuentas usan la contraseña: **`nextstop2026`**
 | `chofer2@nextstop.test` | chofer | Unidad U-02, retrasada |
 | `chofer3@nextstop.test` | chofer | Sin unidad asignada |
 
+Las cuentas anteriores se crean con `node scripts/crear_bd.mjs --con-datos`. Ese comando **recrea la base de datos**. Detén el backend y haz una copia del archivo `nextstop.db` antes de ejecutarlo; no lo uses para iniciar normalmente el proyecto.
+
 ---
 
 ## 7. Endpoints de la API
@@ -241,7 +243,14 @@ Todas las cuentas usan la contraseña: **`nextstop2026`**
 | Método | Ruta | Descripción |
 |--------|------|-------------|
 | POST | `/auth/login` | Inicia sesión. Body: `{ correo, contrasena }` |
-| POST | `/auth/registro` | Crea cuenta de pasajero. Body: `{ nombre_completo, nombre_usuario, correo, contrasena }` |
+| GET | `/auth/perfil` | Devuelve el perfil de la sesión autenticada |
+| POST | `/auth/registro` | Crea cuenta de pasajero. Body: `{ nombre_completo, nombre_usuario, correo, contrasena, acepta_terminos: true }` |
+| POST | `/auth/recuperar` | Solicita un código temporal por correo (10 minutos). |
+| POST | `/auth/restablecer` | Cambia la contraseña con `{ correo, codigo, contrasena_nueva }`. |
+| PATCH | `/auth/contrasena` | Cambia la contraseña autenticada con la clave actual. |
+| DELETE | `/auth/cuenta` | Elimina la cuenta autenticada tras confirmar la contraseña. |
+
+La recuperación admite Gmail SMTP o Resend. Para Gmail, activa la verificación en dos pasos de la cuenta, crea una contraseña de aplicación y configura `GMAIL_USER` y `GMAIL_APP_PASSWORD` en `backend/.env`. Para Resend, configura `RESEND_API_KEY` y `EMAIL_FROM` con un dominio verificado. En desarrollo, sin credenciales de correo, el código aparece en la terminal del backend.
 
 ### Público (sin token)
 
@@ -263,14 +272,13 @@ Todas las cuentas usan la contraseña: **`nextstop2026`**
 |--------|------|-------------|
 | GET | `/chofer/unidad` | Unidad asignada al chofer autenticado |
 | POST | `/chofer/posiciones` | Enviar posición GPS. Body: `{ latitud, longitud, capturada_en, velocidad_kmh? }` |
-| PATCH | `/chofer/unidad/estado` | Cambiar estado. Body: `{ estado }` → `en_ruta \| retrasada \| fuera_de_servicio \| recorrido_finalizado` |
+| PATCH | `/chofer/unidad/estado` | Inicia (`en_ruta`) o finaliza (`recorrido_finalizado`) el recorrido |
 
 ### Panel (token + rol `operador` o `administrador`)
 
 | Método | Ruta | Descripción |
 |--------|------|-------------|
 | GET | `/panel/unidades` | Lista todas las unidades |
-| PATCH | `/panel/unidades/:id/estado` | Cambiar estado de cualquier unidad |
 | GET | `/panel/avisos` | Lista todos los avisos con su situación |
 | POST | `/panel/avisos` | Crear aviso (queda como borrador) |
 | PATCH | `/panel/avisos/:id/publicacion` | Publicar / despublicar aviso |
@@ -282,14 +290,16 @@ Todas las cuentas usan la contraseña: **`nextstop2026`**
 |--------|------|-------------|
 | GET | `/admin/usuarios` | Lista todos los usuarios |
 | POST | `/admin/usuarios` | Crear usuario con rol específico |
-| PATCH | `/admin/usuarios/:id` | Activar / desactivar usuario |
+| PATCH | `/admin/usuarios/:usuario_destino_id` | Activar / desactivar usuario |
 | GET | `/admin/choferes` | Lista choferes activos (para selects) |
+| GET | `/admin/rutas` | Lista rutas activas e inactivas |
 | POST | `/admin/rutas` | Crear ruta |
-| POST | `/admin/rutas/:id/trazo` | Agregar puntos de polilínea |
-| POST | `/admin/rutas/:id/paradas` | Agregar parada |
-| POST | `/admin/unidades` | Crear unidad |
-| PATCH | `/admin/unidades/:id/chofer` | Asignar o liberar chofer |
-| PATCH | `/admin/unidades/:id/ruta` | Asignar o quitar ruta |
+| PATCH | `/admin/rutas/:ruta_id/asignaciones` | Asignar unidad, chofer y hora `HH:mm`; deja al menos 31 minutos entre salidas de la misma ruta |
+| PATCH | `/admin/rutas/:ruta_id/estado` | Retirar/reactivar la ruta; al retirarla libera sus unidades y choferes |
+| DELETE | `/admin/rutas/:ruta_id` | Eliminar ruta y liberar asignaciones (no si hay unidades en recorrido) |
+| DELETE | `/admin/rutas/:ruta_id/unidades/:unidad_id` | Liberar una unidad de la ruta |
+| POST | `/admin/unidades` | Crear unidad con número económico, placa y serie |
+| PATCH | `/admin/unidades/:unidad_id/identificacion` | Editar número económico, placa y serie |
 | GET | `/admin/parametros` | Ver parámetros del sistema |
 | PATCH | `/admin/parametros/:clave` | Modificar parámetro |
 | GET | `/admin/bitacora` | Historial de cambios (últimos 200) |
@@ -379,6 +389,8 @@ tabla posicion  ──── PRIVADA ──────────────�
 ```
 
 Los parámetros del retraso y precisión se ajustan en tiempo real desde `GET/PATCH /admin/parametros`.
+
+Las ETAs son estimaciones simplificadas a partir de la distancia restante y la velocidad promedio configurada; no son una garantía de llegada. Para rutas simuladas, el movimiento es de demostración. La app muestra la razón cuando falta una posición o ya está desactualizada.
 
 ---
 

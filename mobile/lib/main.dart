@@ -40,7 +40,7 @@ class _SplashRouter extends StatefulWidget {
 
 class _SplashRouterState extends State<_SplashRouter> {
   final _auth = AuthService();
-  final _api  = ApiService();
+  final _api = ApiService();
 
   @override
   void initState() {
@@ -66,16 +66,17 @@ class _SplashRouterState extends State<_SplashRouter> {
   }
 
   Future<void> _abrirSegunSesion() async {
-
     final haySesion = await _auth.haySesion();
     if (!haySesion || !mounted) {
       _ir(const LoginScreen());
       return;
     }
 
-    final token  = (await _auth.obtenerToken())!;
-    final rol    = (await _auth.obtenerRol()) ?? 'operador';
+    final token = (await _auth.obtenerToken())!;
+    final rol = (await _auth.obtenerRol()) ?? 'operador';
     final nombre = (await _auth.obtenerNombre()) ?? '';
+    final nombreUsuario = await _auth.obtenerNombreUsuario();
+    final correo = await _auth.obtenerCorreo();
 
     if (rol == 'chofer') {
       try {
@@ -83,6 +84,8 @@ class _SplashRouterState extends State<_SplashRouter> {
         final usuario = UsuarioModel(
           usuarioId: 0,
           nombreCompleto: nombre,
+          nombreUsuario: nombreUsuario,
+          correo: correo,
           rol: rol,
           unidadAsignadaId: unidad.unidadId,
           token: token,
@@ -97,6 +100,8 @@ class _SplashRouterState extends State<_SplashRouter> {
       final usuario = UsuarioModel(
         usuarioId: 0,
         nombreCompleto: nombre,
+        nombreUsuario: nombreUsuario,
+        correo: correo,
         rol: rol,
         token: token,
       );
@@ -106,6 +111,8 @@ class _SplashRouterState extends State<_SplashRouter> {
       final usuario = UsuarioModel(
         usuarioId: 0,
         nombreCompleto: nombre,
+        nombreUsuario: nombreUsuario,
+        correo: correo,
         rol: rol,
         token: token,
       );

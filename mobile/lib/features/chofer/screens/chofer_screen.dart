@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import '../../../core/constants/app_constants.dart';
 import '../../../core/models/usuario_model.dart';
 import '../../../core/models/unidad_model.dart';
 import '../../../core/services/api_service.dart';
@@ -18,24 +20,66 @@ class ChoferScreen extends StatefulWidget {
   State<ChoferScreen> createState() => _ChoferScreenState();
 }
 
-class _ChoferScreenState extends State<ChoferScreen> {
-  final _api  = ApiService();
+class _ChoferScreenState extends State<ChoferScreen>
+    with WidgetsBindingObserver {
+  final _api = ApiService();
   final _auth = AuthService();
 
   UnidadChoferModel? _unidad;
-  bool _cargando    = true;
-  bool _modoOscuro  = false;
+  bool _cargando = true;
+  bool _modoOscuro = false;
+  Timer? _timerUbicacion;
+  bool _enviandoUbicacion = false;
+  bool _preparandoSeguimiento = false;
+  String? _estadoUbicacion;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _cargarUnidad();
   }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _detenerSeguimiento();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      if (_unidadEstaEnRecorrido) unawaited(_iniciarSeguimiento());
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached) {
+      _timerUbicacion?.cancel();
+      _timerUbicacion = null;
+      if (_unidadEstaEnRecorrido && mounted) {
+        setState(() => _estadoUbicacion =
+            'La ubicación se pausa cuando NextStop está en segundo plano.');
+      }
+    }
+  }
+
+  bool get _unidadEstaEnRecorrido =>
+      _unidad != null &&
+      (_unidad!.estado == 'en_ruta' || _unidad!.estado == 'retrasada');
 
   Future<void> _cargarUnidad() async {
     try {
       final u = await _api.obtenerMiUnidad(widget.usuario.token);
-      if (mounted) setState(() { _unidad = u; _cargando = false; });
+      if (mounted) {
+        setState(() {
+          _unidad = u;
+          _cargando = false;
+        });
+        if (_unidadEstaEnRecorrido)
+          unawaited(_iniciarSeguimiento());
+        else
+          _detenerSeguimiento();
+      }
     } catch (_) {
       if (mounted) setState(() => _cargando = false);
     }
@@ -43,6 +87,7 @@ class _ChoferScreenState extends State<ChoferScreen> {
 
   Future<void> _cambiarEstado(String nuevoEstado) async {
     try {
+      if (nuevoEstado == 'en_ruta' && !await _prepararUbicacion()) return;
       await _api.cambiarEstadoChofer(widget.usuario.token, nuevoEstado);
       await _cargarUnidad();
     } on ApiException catch (e) {
@@ -50,8 +95,100 @@ class _ChoferScreenState extends State<ChoferScreen> {
     }
   }
 
-  void _mostrarError(String msg) => ScaffoldMessenger.of(context)
-      .showSnackBar(SnackBar(content: Text(msg), backgroundColor: AppTheme.rojo));
+  Future<bool> _prepararUbicacion() async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        _mostrarError(
+            'Activa la ubicación del teléfono para iniciar el recorrido.');
+        return false;
+      }
+      var permiso = await Geolocator.checkPermission();
+      if (permiso == LocationPermission.denied) {
+        permiso = await Geolocator.requestPermission();
+      }
+      if (permiso == LocationPermission.denied ||
+          permiso == LocationPermission.deniedForever) {
+        _mostrarError(permiso == LocationPermission.deniedForever
+            ? 'Permite la ubicación de NextStop desde los ajustes del teléfono.'
+            : 'Se necesita permiso de ubicación para iniciar el recorrido.');
+        return false;
+      }
+      return true;
+    } catch (_) {
+      _mostrarError(
+          'No se pudo comprobar el GPS. Revisa los permisos de ubicación.');
+      return false;
+    }
+  }
+
+  Future<void> _iniciarSeguimiento() async {
+    if (!_unidadEstaEnRecorrido ||
+        _timerUbicacion != null ||
+        _preparandoSeguimiento) return;
+    _preparandoSeguimiento = true;
+    try {
+      final permisoCorrecto = await _prepararUbicacion();
+      if (!permisoCorrecto || !mounted || !_unidadEstaEnRecorrido) return;
+      setState(() => _estadoUbicacion = 'Obteniendo ubicación del teléfono…');
+      unawaited(_enviarPosicionActual());
+      _timerUbicacion = Timer.periodic(AppConstants.refrescoPosicion, (_) {
+        unawaited(_enviarPosicionActual());
+      });
+    } finally {
+      _preparandoSeguimiento = false;
+    }
+  }
+
+  Future<void> _enviarPosicionActual() async {
+    if (_enviandoUbicacion || !_unidadEstaEnRecorrido) return;
+    _enviandoUbicacion = true;
+    try {
+      final posicion = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 12),
+        ),
+      );
+      if (!_unidadEstaEnRecorrido) return;
+      await _api.enviarPosicion(
+        token: widget.usuario.token,
+        latitud: posicion.latitude,
+        longitud: posicion.longitude,
+        capturadaEn: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        velocidadKmh: posicion.speed.isFinite && posicion.speed >= 0
+            ? posicion.speed * 3.6
+            : null,
+      );
+      if (mounted) {
+        final hora = TimeOfDay.now().format(context);
+        setState(() => _estadoUbicacion =
+            'Ubicación enviada a las $hora. La vista pública tiene retraso de seguridad.');
+      }
+    } on LocationServiceDisabledException {
+      if (mounted)
+        setState(() => _estadoUbicacion = 'Activa la ubicación del teléfono.');
+    } on PermissionDeniedException {
+      if (mounted)
+        setState(() => _estadoUbicacion =
+            'Permite la ubicación para compartir el recorrido.');
+    } on ApiException catch (error) {
+      if (mounted) setState(() => _estadoUbicacion = error.mensaje);
+    } catch (_) {
+      if (mounted)
+        setState(() => _estadoUbicacion =
+            'No se pudo actualizar la ubicación. Revisa GPS y conexión.');
+    } finally {
+      _enviandoUbicacion = false;
+    }
+  }
+
+  void _detenerSeguimiento() {
+    _timerUbicacion?.cancel();
+    _timerUbicacion = null;
+  }
+
+  void _mostrarError(String msg) => ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), backgroundColor: AppTheme.rojo));
 
   Future<void> _cerrarSesion() async {
     await _auth.cerrarSesion();
@@ -69,7 +206,7 @@ class _ChoferScreenState extends State<ChoferScreen> {
       child: Builder(builder: (_) {
         return Scaffold(
           appBar: NextStopAppBar(
-            nombreUsuario: widget.usuario.nombreCompleto,
+            usuario: widget.usuario,
             onMenuPressed: (menuContext) => MenuOverlay.mostrar(
               menuContext,
               nombreUsuario: widget.usuario.nombreCompleto,
@@ -80,7 +217,8 @@ class _ChoferScreenState extends State<ChoferScreen> {
             ),
           ),
           body: _cargando
-              ? const Center(child: CircularProgressIndicator(color: AppTheme.rojo))
+              ? const Center(
+                  child: CircularProgressIndicator(color: AppTheme.rojo))
               : _buildBody(),
         );
       }),
@@ -104,6 +242,7 @@ class _ChoferScreenState extends State<ChoferScreen> {
     if (estado == 'en_ruta' || estado == 'retrasada') {
       return _PanelEnRecorrido(
         unidad: _unidad!,
+        estadoUbicacion: _estadoUbicacion,
         onDetener: () => _cambiarEstado('recorrido_finalizado'),
       );
     }
@@ -112,6 +251,52 @@ class _ChoferScreenState extends State<ChoferScreen> {
     return _PanelDetenido(
       unidad: _unidad!,
       onIniciar: () => _cambiarEstado('en_ruta'),
+    );
+  }
+}
+
+class _AsignacionChoferCard extends StatelessWidget {
+  final UnidadChoferModel unidad;
+  const _AsignacionChoferCard({required this.unidad});
+
+  @override
+  Widget build(BuildContext context) {
+    final turno = unidad.horaSalida == null
+        ? 'Sin horario asignado'
+        : 'Salida ${unidad.horaSalida}';
+    final ruta = unidad.rutaClave == null
+        ? 'Sin ruta asignada'
+        : '${unidad.rutaClave}${unidad.rutaNombre == null ? '' : ' · ${unidad.rutaNombre}'}';
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'TU ASIGNACIÓN',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1,
+                color: AppTheme.grisTexto,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(children: [
+              const Icon(Icons.alt_route, size: 19, color: AppTheme.rojo),
+              const SizedBox(width: 10),
+              Expanded(child: Text('Tu ruta es: $ruta')),
+            ]),
+            const SizedBox(height: 8),
+            Row(children: [
+              const Icon(Icons.schedule, size: 19, color: AppTheme.rojo),
+              const SizedBox(width: 10),
+              Expanded(child: Text('Tu horario es: $turno')),
+            ]),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -149,8 +334,10 @@ class _PanelDetenido extends StatelessWidget {
 
 class _PanelEnRecorrido extends StatelessWidget {
   final UnidadChoferModel unidad;
+  final String? estadoUbicacion;
   final VoidCallback onDetener;
-  const _PanelEnRecorrido({required this.unidad, required this.onDetener});
+  const _PanelEnRecorrido(
+      {required this.unidad, required this.onDetener, this.estadoUbicacion});
 
   @override
   Widget build(BuildContext context) {
@@ -163,8 +350,10 @@ class _PanelEnRecorrido extends StatelessWidget {
       progreso: 0.5,
       descripcionRecorrido: 'Recorrido en curso',
       subtituloRecorrido: 'Pausas en cada parada',
+      avisoSeguimiento: estadoUbicacion,
       boton: ElevatedButton.icon(
-        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFB71C1C)),
+        style:
+            ElevatedButton.styleFrom(backgroundColor: const Color(0xFFB71C1C)),
         onPressed: onDetener,
         icon: const Icon(Icons.stop),
         label: const Text('Detener recorrido'),
@@ -202,12 +391,14 @@ class _PanelFinalizado extends StatelessWidget {
         icon: const Icon(Icons.lock),
         label: const Text('Iniciar recorrido'),
       ),
-      notaBoton: 'Recorrido finalizado. Cierra sesión para comenzar tu próximo turno.',
+      notaBoton:
+          'Recorrido finalizado. Cierra sesión para comenzar tu próximo turno.',
       notaSecundaria: null,
       extraBottom: TextButton(
         onPressed: onCerrarSesion,
         child: const Text('Cerrar sesión',
-            style: TextStyle(color: AppTheme.rojo, fontWeight: FontWeight.w600)),
+            style:
+                TextStyle(color: AppTheme.rojo, fontWeight: FontWeight.w600)),
       ),
     );
   }
@@ -265,6 +456,7 @@ class _PanelBase extends StatelessWidget {
   final String? notaBoton;
   final String? notaSecundaria;
   final Widget? extraBottom;
+  final String? avisoSeguimiento;
 
   const _PanelBase({
     required this.titulo,
@@ -279,6 +471,7 @@ class _PanelBase extends StatelessWidget {
     this.notaBoton,
     this.notaSecundaria,
     this.extraBottom,
+    this.avisoSeguimiento,
   });
 
   @override
@@ -296,95 +489,118 @@ class _PanelBase extends StatelessWidget {
                   color: AppTheme.grisTexto)),
           const SizedBox(height: 6),
           Text(titulo,
-              style: const TextStyle(
-                  fontSize: 26, fontWeight: FontWeight.w800)),
+              style:
+                  const TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
           const SizedBox(height: 4),
-          Text(subtitulo,
-              style: const TextStyle(color: AppTheme.grisTexto)),
-          const SizedBox(height: 20),
+          Text(subtitulo, style: const TextStyle(color: AppTheme.grisTexto)),
+          const SizedBox(height: 12),
+          _AsignacionChoferCard(unidad: unidad),
+          if (avisoSeguimiento != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(children: [
+                const Icon(Icons.my_location, color: AppTheme.rojo, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                    child: Text(avisoSeguimiento!,
+                        style: const TextStyle(fontSize: 12))),
+              ]),
+            ),
+          ],
+          const SizedBox(height: 12),
 
           // ── Tarjeta del recorrido ─────────────────────────────────────
           EntradaAnimada(
             key: ValueKey('recorrido-${estadoLabel}'),
             child: Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text('TU RECORRIDO',
-                          style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 1,
-                              color: AppTheme.grisTexto)),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: estadoActivo
-                              ? AppTheme.verde.withOpacity(0.1)
-                              : Colors.grey.shade100,
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (estadoActivo) ...[
-                              Container(
-                                width: 8,
-                                height: 8,
-                                decoration: const BoxDecoration(
-                                    color: AppTheme.verde,
-                                    shape: BoxShape.circle),
-                              ),
-                              const SizedBox(width: 6),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('TU RECORRIDO',
+                            style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 1,
+                                color: AppTheme.grisTexto)),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: estadoActivo
+                                ? AppTheme.verde.withOpacity(0.1)
+                                : Colors.grey.shade100,
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (estadoActivo) ...[
+                                Container(
+                                  width: 8,
+                                  height: 8,
+                                  decoration: const BoxDecoration(
+                                      color: AppTheme.verde,
+                                      shape: BoxShape.circle),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                              Text(estadoLabel,
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: estadoActivo
+                                          ? AppTheme.verde
+                                          : AppTheme.grisTexto)),
                             ],
-                            Text(estadoLabel,
-                                style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: estadoActivo
-                                        ? AppTheme.verde
-                                        : AppTheme.grisTexto)),
-                          ],
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 20),
-                  const BusIllustration(width: 300),
-                  const SizedBox(height: 16),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                    const BusIllustration(width: 300),
+                    const SizedBox(height: 16),
 
-                  // Barra de progreso con icono del bus
-                  _ProgresoBarra(progreso: progreso),
-                  const SizedBox(height: 14),
+                    // Barra de progreso con icono del bus
+                    _ProgresoBarra(progreso: progreso),
+                    const SizedBox(height: 14),
 
-                  Text(descripcionRecorrido,
-                      style: const TextStyle(
-                          fontSize: 16, fontWeight: FontWeight.w700)),
-                  if (subtituloRecorrido != null) ...[
-                    const SizedBox(height: 2),
-                    Text(subtituloRecorrido!,
+                    Text(descripcionRecorrido,
                         style: const TextStyle(
-                            fontSize: 12, color: AppTheme.grisTexto)),
+                            fontSize: 16, fontWeight: FontWeight.w700)),
+                    if (subtituloRecorrido != null) ...[
+                      const SizedBox(height: 2),
+                      Text(subtituloRecorrido!,
+                          style: const TextStyle(
+                              fontSize: 12, color: AppTheme.grisTexto)),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
             ),
           ),
           const SizedBox(height: 20),
 
-          boton,
+          SizedBox(
+            width: double.infinity,
+            child: boton,
+          ),
 
           if (notaBoton != null) ...[
             const SizedBox(height: 10),
             Row(
               children: [
-                const Icon(Icons.info_outline, size: 14, color: AppTheme.grisTexto),
+                const Icon(Icons.info_outline,
+                    size: 14, color: AppTheme.grisTexto),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(notaBoton!,
@@ -397,8 +613,8 @@ class _PanelBase extends StatelessWidget {
           if (notaSecundaria != null) ...[
             const SizedBox(height: 4),
             Text(notaSecundaria!,
-                style: const TextStyle(
-                    fontSize: 12, color: AppTheme.grisTexto)),
+                style:
+                    const TextStyle(fontSize: 12, color: AppTheme.grisTexto)),
           ],
           if (extraBottom != null) ...[
             const SizedBox(height: 8),
@@ -407,8 +623,7 @@ class _PanelBase extends StatelessWidget {
           const SizedBox(height: 32),
           Center(
             child: Text('NextStop · Portal del chofer',
-                style: TextStyle(
-                    fontSize: 11, color: Colors.grey.shade400)),
+                style: TextStyle(fontSize: 11, color: Colors.grey.shade400)),
           ),
         ],
       ),
@@ -449,7 +664,8 @@ class _ProgresoBarra extends StatelessWidget {
                   height: 12,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: frac <= progreso ? AppTheme.rojo : Colors.grey.shade300,
+                    color:
+                        frac <= progreso ? AppTheme.rojo : Colors.grey.shade300,
                     border: Border.all(color: Colors.white, width: 2),
                   ),
                 ),

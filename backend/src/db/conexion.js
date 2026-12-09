@@ -12,8 +12,10 @@ function obtenerDB() {
     if (instancia) return instancia;
 
     instancia = new DatabaseSync(rutaDB);
+    try {
 
     // Pragmas recomendados por el esquema
+    instancia.exec('PRAGMA busy_timeout = 5000;');
     instancia.exec('PRAGMA foreign_keys = ON;');
     instancia.exec('PRAGMA journal_mode = WAL;');
 
@@ -70,6 +72,9 @@ function obtenerDB() {
         if (!columnasUsuario.some(columna => columna.name === 'nombre_usuario')) {
             instancia.exec('ALTER TABLE usuario ADD COLUMN nombre_usuario TEXT COLLATE NOCASE;');
         }
+        if (!columnasUsuario.some(columna => columna.name === 'terminos_aceptados_en')) {
+            instancia.exec('ALTER TABLE usuario ADD COLUMN terminos_aceptados_en TEXT;');
+        }
 
         instancia.exec('BEGIN;');
         try {
@@ -115,7 +120,105 @@ function obtenerDB() {
         }
     }
 
+    const columnasUnidad = instancia.prepare('PRAGMA table_info(unidad)').all();
+    if (columnasUnidad.length) {
+        if (!columnasUnidad.some(columna => columna.name === 'placa')) {
+            instancia.exec('ALTER TABLE unidad ADD COLUMN placa TEXT COLLATE NOCASE;');
+        }
+        if (!columnasUnidad.some(columna => columna.name === 'numero_serie')) {
+            instancia.exec('ALTER TABLE unidad ADD COLUMN numero_serie TEXT COLLATE NOCASE;');
+        }
+        const migrandoTurnos = !columnasUnidad.some(columna => columna.name === 'turno');
+        if (migrandoTurnos) {
+            instancia.exec("ALTER TABLE unidad ADD COLUMN turno TEXT CHECK (turno IS NULL OR turno IN ('matutino', 'vespertino'));");
+            instancia.exec(`
+                WITH unidades_ordenadas AS (
+                    SELECT unidad_id, ROW_NUMBER() OVER (PARTITION BY ruta_id ORDER BY unidad_id) AS orden
+                    FROM unidad
+                    WHERE ruta_id IS NOT NULL AND chofer_asignado_id IS NOT NULL
+                )
+                UPDATE unidad
+                SET turno = CASE
+                    WHEN (SELECT orden FROM unidades_ordenadas WHERE unidades_ordenadas.unidad_id = unidad.unidad_id) = 1 THEN 'matutino'
+                    WHEN (SELECT orden FROM unidades_ordenadas WHERE unidades_ordenadas.unidad_id = unidad.unidad_id) = 2 THEN 'vespertino'
+                    ELSE NULL
+                END
+                WHERE unidad_id IN (SELECT unidad_id FROM unidades_ordenadas);
+            `);
+        }
+        if (!columnasUnidad.some(columna => columna.name === 'hora_salida')) {
+            instancia.exec("ALTER TABLE unidad ADD COLUMN hora_salida TEXT;");
+            instancia.exec(`
+                UPDATE unidad
+                SET hora_salida = CASE turno
+                    WHEN 'matutino' THEN '06:00'
+                    WHEN 'vespertino' THEN '14:00'
+                    ELSE NULL
+                END
+                WHERE hora_salida IS NULL;
+            `);
+        }
+        instancia.exec(`
+            CREATE UNIQUE INDEX IF NOT EXISTS indice_unidad_placa
+            ON unidad (placa COLLATE NOCASE) WHERE placa IS NOT NULL AND trim(placa) <> '';
+            CREATE UNIQUE INDEX IF NOT EXISTS indice_unidad_numero_serie
+            ON unidad (numero_serie COLLATE NOCASE) WHERE numero_serie IS NOT NULL AND trim(numero_serie) <> '';
+            DROP INDEX IF EXISTS indice_unidad_ruta_turno_chofer;
+            CREATE UNIQUE INDEX IF NOT EXISTS indice_unidad_ruta_hora_salida
+            ON unidad (ruta_id, hora_salida)
+            WHERE ruta_id IS NOT NULL AND hora_salida IS NOT NULL AND chofer_asignado_id IS NOT NULL;
+        `);
+    }
+
+    const tablaRutaExiste = instancia.prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ruta'"
+    ).get();
+    if (tablaRutaExiste) {
+        instancia.exec(`
+            CREATE TRIGGER IF NOT EXISTS prevenir_nombre_ruta_duplicado_insert
+            BEFORE INSERT ON ruta
+            WHEN EXISTS (SELECT 1 FROM ruta WHERE lower(trim(nombre)) = lower(trim(NEW.nombre)))
+            BEGIN
+                SELECT RAISE(ABORT, 'RUTA_NOMBRE_DUPLICADO');
+            END;
+            CREATE TRIGGER IF NOT EXISTS prevenir_nombre_ruta_duplicado_update
+            BEFORE UPDATE OF nombre ON ruta
+            WHEN EXISTS (
+                SELECT 1 FROM ruta
+                WHERE lower(trim(nombre)) = lower(trim(NEW.nombre)) AND ruta_id <> OLD.ruta_id
+            )
+            BEGIN
+                SELECT RAISE(ABORT, 'RUTA_NOMBRE_DUPLICADO');
+            END;
+        `);
+    }
+
+    instancia.exec(`
+        CREATE TABLE IF NOT EXISTS restablecimiento_contrasena (
+            restablecimiento_id INTEGER PRIMARY KEY,
+            usuario_id INTEGER NOT NULL REFERENCES usuario (usuario_id) ON DELETE CASCADE,
+            codigo_hash TEXT NOT NULL,
+            expira_en INTEGER NOT NULL,
+            intentos INTEGER NOT NULL DEFAULT 0 CHECK (intentos BETWEEN 0 AND 5),
+            usado_en INTEGER,
+            enviado_en INTEGER,
+            creado_en INTEGER NOT NULL DEFAULT (unixepoch())
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS indice_restablecimiento_usuario
+            ON restablecimiento_contrasena (usuario_id, creado_en DESC);
+    `);
+    const columnasRestablecimiento = instancia.prepare('PRAGMA table_info(restablecimiento_contrasena)').all();
+    if (!columnasRestablecimiento.some(columna => columna.name === 'enviado_en')) {
+        instancia.exec('ALTER TABLE restablecimiento_contrasena ADD COLUMN enviado_en INTEGER;');
+    }
+
     return instancia;
+    } catch (error) {
+        // No dejes una conexión a medias en caché si una migración fue bloqueada.
+        try { instancia?.close(); } catch {}
+        instancia = null;
+        throw error;
+    }
 }
 
 module.exports = { obtenerDB };

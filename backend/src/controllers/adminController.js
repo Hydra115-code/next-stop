@@ -31,22 +31,30 @@ async function crearUsuario(req, res) {
     }
 
     const db = obtenerDB();
+    const baseUsuario = String(correo).trim().toLowerCase().split('@')[0]
+        .replace(/[^a-z0-9._]/g, '_').replace(/^[._]+|[._]+$/g, '').slice(0, 30) || 'usuario';
+    let nombreUsuario = baseUsuario.length < 3 ? `${baseUsuario}_u` : baseUsuario;
+    let sufijoUsuario = 1;
+    while (db.prepare('SELECT 1 FROM usuario WHERE nombre_usuario = ?').get(nombreUsuario)) {
+        const sufijo = `_${sufijoUsuario++}`;
+        nombreUsuario = `${baseUsuario.slice(0, 30 - sufijo.length)}${sufijo}`;
+    }
     const hash = await bcrypt.hash(contrasena, 10);
 
     try {
         const resultado = db.prepare(`
-            INSERT INTO usuario (nombre_completo, correo, hash_contrasena, rol)
-            VALUES (?, ?, ?, ?)
-        `).run(nombre_completo, correo, hash, rol);
+            INSERT INTO usuario (nombre_completo, nombre_usuario, correo, hash_contrasena, rol)
+            VALUES (?, ?, ?, ?, ?)
+        `).run(nombre_completo, nombreUsuario, correo.trim(), hash, rol);
 
         const usuario_id = Number(resultado.lastInsertRowid);
 
         db.prepare(`
             INSERT INTO bitacora (usuario_id, tabla_afectada, registro_id, accion, valor_anterior, valor_nuevo)
             VALUES (?, 'usuario', ?, 'crear', NULL, ?)
-        `).run(req.usuario.usuario_id, usuario_id, JSON.stringify({ nombre_completo, correo, rol }));
+        `).run(req.usuario.usuario_id, usuario_id, JSON.stringify({ nombre_completo, nombre_usuario: nombreUsuario, correo, rol }));
 
-        return res.status(201).json({ usuario_id, nombre_completo, correo, rol, esta_activo: 1 });
+        return res.status(201).json({ usuario_id, nombre_completo, nombre_usuario: nombreUsuario, correo, rol, esta_activo: 1 });
     } catch (err) {
         if ((err.message || '').includes('UNIQUE')) {
             return res.status(409).json({ error: 'El correo ya está registrado' });
@@ -118,6 +126,12 @@ function crearRuta(req, res) {
     }
 
     const db = obtenerDB();
+    const nombreDuplicado = db.prepare(
+        'SELECT nombre FROM ruta WHERE lower(trim(nombre)) = lower(trim(?))'
+    ).get(nombre.trim());
+    if (nombreDuplicado) {
+        return res.status(409).json({ error: `Ya existe una ruta llamada "${nombreDuplicado.nombre ?? nombre.trim()}"` });
+    }
     const distanciaMetros = (a, b) => {
         const rad = valor => valor * Math.PI / 180;
         const dLat = rad(b.latitud - a.latitud);
@@ -161,6 +175,9 @@ function crearRuta(req, res) {
         return res.status(201).json({ ruta_id, clave: clave.trim().toUpperCase(), nombre: nombre.trim() });
     } catch (err) {
         db.exec('ROLLBACK');
+        if ((err.message || '').includes('RUTA_NOMBRE_DUPLICADO')) {
+            return res.status(409).json({ error: 'Ya existe una ruta con ese nombre' });
+        }
         if ((err.message || '').includes('UNIQUE')) {
             return res.status(409).json({ error: 'La clave de ruta ya existe' });
         }
@@ -199,6 +216,14 @@ function cambiarEstadoRuta(req, res) {
     }
     db.exec('BEGIN');
     try {
+        if (activa === 0) {
+            // Al retirar la ruta, conserva las unidades pero libera todas sus asignaciones.
+            db.prepare(`
+                UPDATE unidad
+                SET ruta_id = NULL, chofer_asignado_id = NULL, turno = NULL, hora_salida = NULL
+                WHERE ruta_id = ?
+            `).run(rutaId);
+        }
         db.prepare('UPDATE ruta SET esta_activa = ? WHERE ruta_id = ?').run(activa, rutaId);
         db.prepare(`
             INSERT INTO bitacora (usuario_id, tabla_afectada, registro_id, accion, valor_anterior, valor_nuevo)
@@ -210,6 +235,44 @@ function cambiarEstadoRuta(req, res) {
     } catch (err) {
         db.exec('ROLLBACK');
         throw err;
+    }
+}
+
+// DELETE /admin/rutas/:ruta_id — elimina ruta y datos dependientes, liberando primero las unidades.
+function eliminarRuta(req, res) {
+    const rutaId = Number(req.params.ruta_id);
+    if (!Number.isInteger(rutaId) || rutaId <= 0) {
+        return res.status(422).json({ error: 'Ruta inválida' });
+    }
+    const db = obtenerDB();
+    const ruta = db.prepare('SELECT ruta_id, clave, nombre FROM ruta WHERE ruta_id = ?').get(rutaId);
+    if (!ruta) return res.status(404).json({ error: 'Ruta no encontrada' });
+
+    const unidadActiva = db.prepare(`
+        SELECT numero_economico FROM unidad
+        WHERE ruta_id = ? AND estado IN ('en_ruta', 'retrasada') LIMIT 1
+    `).get(rutaId);
+    if (unidadActiva) {
+        return res.status(409).json({ error: `Finaliza el recorrido de ${unidadActiva.numero_economico} antes de eliminar la ruta` });
+    }
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+        db.prepare(`
+            UPDATE unidad
+            SET ruta_id = NULL, chofer_asignado_id = NULL, turno = NULL, hora_salida = NULL
+            WHERE ruta_id = ?
+        `).run(rutaId);
+        db.prepare(`
+            INSERT INTO bitacora (usuario_id, tabla_afectada, registro_id, accion, valor_anterior, valor_nuevo)
+            VALUES (?, 'ruta', ?, 'eliminar', ?, NULL)
+        `).run(req.usuario.usuario_id, rutaId, JSON.stringify({ clave: ruta.clave, nombre: ruta.nombre }));
+        db.prepare('DELETE FROM ruta WHERE ruta_id = ?').run(rutaId);
+        db.exec('COMMIT');
+        return res.status(204).send();
+    } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
     }
 }
 
@@ -263,68 +326,206 @@ function agregarParada(req, res) {
 
 // POST /admin/unidades
 function crearUnidad(req, res) {
-    const { numero_economico, ruta_id, chofer_asignado_id, es_simulada } = req.body;
-    if (!numero_economico) return res.status(400).json({ error: 'numero_economico es requerido' });
+    const { numero_economico, placa, numero_serie, es_simulada } = req.body;
+    if (!numero_economico || !placa || !numero_serie) {
+        return res.status(400).json({ error: 'Número económico, placa y número de serie son requeridos' });
+    }
+    const numeroNormalizado = String(numero_economico).trim().toUpperCase();
+    const placaNormalizada = String(placa).trim().toUpperCase();
+    const serieNormalizada = String(numero_serie).trim().toUpperCase();
+    if (placaNormalizada.length > 20 || serieNormalizada.length > 64) {
+        return res.status(422).json({ error: 'La placa admite hasta 20 caracteres y el número de serie hasta 64' });
+    }
 
     const db = obtenerDB();
+    if (db.prepare('SELECT 1 FROM unidad WHERE lower(placa) = lower(?)').get(placaNormalizada)) {
+        return res.status(409).json({ error: 'Esa placa ya está registrada' });
+    }
+    if (db.prepare('SELECT 1 FROM unidad WHERE lower(numero_serie) = lower(?)').get(serieNormalizada)) {
+        return res.status(409).json({ error: 'Ese número de serie ya está registrado' });
+    }
     try {
         const resultado = db.prepare(`
-            INSERT INTO unidad (numero_economico, ruta_id, chofer_asignado_id, es_simulada)
+            INSERT INTO unidad (numero_economico, placa, numero_serie, es_simulada)
             VALUES (?, ?, ?, ?)
-        `).run(numero_economico, ruta_id ?? null, chofer_asignado_id ?? null, es_simulada ?? 1);
+        `).run(numeroNormalizado, placaNormalizada, serieNormalizada, es_simulada ?? 1);
 
         const unidad_id = Number(resultado.lastInsertRowid);
 
         db.prepare(`
             INSERT INTO bitacora (usuario_id, tabla_afectada, registro_id, accion, valor_anterior, valor_nuevo)
             VALUES (?, 'unidad', ?, 'crear', NULL, ?)
-        `).run(req.usuario.usuario_id, unidad_id, JSON.stringify({ numero_economico, ruta_id }));
+        `).run(req.usuario.usuario_id, unidad_id, JSON.stringify({ numero_economico: numeroNormalizado, placa: placaNormalizada, numero_serie: serieNormalizada }));
 
-        return res.status(201).json({ unidad_id, numero_economico, estado: 'fuera_de_servicio' });
+        return res.status(201).json({ unidad_id, numero_economico: numeroNormalizado, placa: placaNormalizada, numero_serie: serieNormalizada, estado: 'fuera_de_servicio' });
     } catch (err) {
         const msg = err.message || '';
+        if (msg.includes('indice_unidad_placa')) return res.status(409).json({ error: 'Esa placa ya está registrada' });
+        if (msg.includes('indice_unidad_numero_serie')) return res.status(409).json({ error: 'Ese número de serie ya está registrado' });
+        if (msg.includes('indice_unidad_ruta_turno_chofer') || msg.includes('unidad.ruta_id, unidad.turno')) return res.status(409).json({ error: 'Ya hay un chofer asignado a esa ruta en ese turno' });
         if (msg.includes('UNIQUE')) return res.status(409).json({ error: 'Número económico o chofer ya asignado' });
         if (msg.includes('EL_USUARIO_NO_ES_CHOFER_ACTIVO')) return res.status(422).json({ error: 'EL_USUARIO_NO_ES_CHOFER_ACTIVO' });
         throw err;
     }
 }
 
-// PATCH /admin/unidades/:unidad_id/chofer
-function asignarChofer(req, res) {
-    const { chofer_asignado_id } = req.body;
+// PATCH /admin/unidades/:unidad_id/identificacion
+function actualizarIdentificacionUnidad(req, res) {
+    const numeroEconomico = String(req.body.numero_economico ?? '').trim().toUpperCase();
+    const placa = String(req.body.placa ?? '').trim().toUpperCase();
+    const numeroSerie = String(req.body.numero_serie ?? '').trim().toUpperCase();
+    const unidadId = Number(req.params.unidad_id);
+    if (!Number.isInteger(unidadId) || unidadId <= 0 || !numeroEconomico || !placa || !numeroSerie) {
+        return res.status(400).json({ error: 'El número económico, la placa y el número de serie son requeridos' });
+    }
+    if (numeroEconomico.length > 20 || placa.length > 20 || numeroSerie.length > 64) {
+        return res.status(422).json({ error: 'El número económico y la placa admiten hasta 20 caracteres; el número de serie, hasta 64' });
+    }
     const db = obtenerDB();
+    const unidad = db.prepare('SELECT unidad_id, numero_economico, placa, numero_serie FROM unidad WHERE unidad_id = ?').get(unidadId);
+    if (!unidad) return res.status(404).json({ error: 'Unidad no encontrada' });
+    if (db.prepare('SELECT 1 FROM unidad WHERE lower(numero_economico) = lower(?) AND unidad_id <> ?').get(numeroEconomico, unidadId)) {
+        return res.status(409).json({ error: 'Ese número económico ya está registrado' });
+    }
+    if (db.prepare('SELECT 1 FROM unidad WHERE lower(placa) = lower(?) AND unidad_id <> ?').get(placa, unidadId)) {
+        return res.status(409).json({ error: 'Esa placa ya está registrada' });
+    }
+    if (db.prepare('SELECT 1 FROM unidad WHERE lower(numero_serie) = lower(?) AND unidad_id <> ?').get(numeroSerie, unidadId)) {
+        return res.status(409).json({ error: 'Ese número de serie ya está registrado' });
+    }
+    db.prepare('UPDATE unidad SET numero_economico = ?, placa = ?, numero_serie = ? WHERE unidad_id = ?')
+        .run(numeroEconomico, placa, numeroSerie, unidadId);
+    db.prepare(`
+        INSERT INTO bitacora (usuario_id, tabla_afectada, registro_id, accion, valor_anterior, valor_nuevo)
+        VALUES (?, 'unidad', ?, 'modificar', ?, ?)
+    `).run(req.usuario.usuario_id, unidadId,
+        JSON.stringify({ numero_economico: unidad.numero_economico, placa: unidad.placa, numero_serie: unidad.numero_serie }),
+        JSON.stringify({ numero_economico: numeroEconomico, placa, numero_serie: numeroSerie }));
+    return res.json({ unidad_id: unidadId, numero_economico: numeroEconomico, placa, numero_serie: numeroSerie });
+}
 
+// PATCH /admin/rutas/:ruta_id/asignaciones — administra unidad, chofer y salida como un conjunto.
+function asignarUnidadARuta(req, res) {
+    const rutaId = Number(req.params.ruta_id);
+    const unidadId = Number(req.body.unidad_id);
+    const choferId = req.body.chofer_asignado_id ?? null;
+    const horaSalida = req.body.hora_salida ?? null;
+    if (!Number.isInteger(rutaId) || rutaId <= 0 || !Number.isInteger(unidadId) || unidadId <= 0) {
+        return res.status(422).json({ error: 'Ruta o unidad inválida' });
+    }
+    if (choferId !== null && (!Number.isInteger(choferId) || choferId <= 0)) {
+        return res.status(422).json({ error: 'Chofer inválido' });
+    }
+    if (choferId !== null && (typeof horaSalida !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(horaSalida))) {
+        return res.status(422).json({ error: 'Indica una hora de salida válida (HH:mm)' });
+    }
+
+    const db = obtenerDB();
+    const ruta = db.prepare('SELECT ruta_id, esta_activa FROM ruta WHERE ruta_id = ?').get(rutaId);
+    if (!ruta) return res.status(404).json({ error: 'Ruta no encontrada' });
+    if (ruta.esta_activa !== 1) return res.status(409).json({ error: 'Activa la ruta antes de asignarle unidades' });
+    const unidad = db.prepare(`
+        SELECT unidad_id, numero_economico, ruta_id, chofer_asignado_id, turno, hora_salida, estado
+        FROM unidad WHERE unidad_id = ?
+    `).get(unidadId);
+    if (!unidad) return res.status(404).json({ error: 'Unidad no encontrada' });
+    if (unidad.ruta_id != null && unidad.ruta_id !== rutaId) {
+        return res.status(409).json({ error: 'La unidad ya pertenece a otra ruta. Libérala desde esa ruta primero' });
+    }
+    if (['en_ruta', 'retrasada'].includes(unidad.estado)) {
+        return res.status(409).json({ error: 'No puedes cambiar asignaciones mientras la unidad está en recorrido' });
+    }
+    if (choferId !== null) {
+        const chofer = db.prepare(`
+            SELECT usuario_id FROM usuario
+            WHERE usuario_id = ? AND rol = 'chofer'
+              AND (esta_activo = 1 OR usuario_id = ?)
+        `).get(choferId, unidad.chofer_asignado_id);
+        if (!chofer) return res.status(422).json({ error: 'El usuario seleccionado no es un chofer activo' });
+        const otraUnidad = db.prepare(`
+            SELECT numero_economico FROM unidad
+            WHERE chofer_asignado_id = ? AND unidad_id <> ?
+        `).get(choferId, unidadId);
+        if (otraUnidad) return res.status(409).json({ error: `El chofer ya está asignado a ${otraUnidad.numero_economico}` });
+    }
+
+    db.exec('BEGIN IMMEDIATE');
     try {
-        db.prepare('UPDATE unidad SET chofer_asignado_id = ? WHERE unidad_id = ?')
-            .run(chofer_asignado_id ?? null, req.params.unidad_id);
-
+        if (choferId !== null) {
+            const minutosSolicitados = Number(horaSalida.slice(0, 2)) * 60 + Number(horaSalida.slice(3, 5));
+            const salidasExistentes = db.prepare(`
+                SELECT unidad_id, numero_economico, hora_salida
+                FROM unidad
+                WHERE ruta_id = ? AND chofer_asignado_id IS NOT NULL
+                  AND hora_salida IS NOT NULL AND unidad_id <> ?
+            `).all(rutaId, unidadId);
+            const conflicto = salidasExistentes.find(salida => {
+                const [hora, minuto] = salida.hora_salida.split(':').map(Number);
+                const diferencia = Math.abs(minutosSolicitados - (hora * 60 + minuto));
+                return Math.min(diferencia, 1440 - diferencia) <= 30;
+            });
+            if (conflicto) {
+                db.exec('ROLLBACK');
+                return res.status(409).json({
+                    error: `Debe haber al menos 31 minutos entre salidas de esta ruta. ${conflicto.numero_economico} sale a las ${conflicto.hora_salida}.`,
+                });
+            }
+        }
+        db.prepare(`
+            UPDATE unidad SET ruta_id = ?, chofer_asignado_id = ?, turno = ?, hora_salida = ? WHERE unidad_id = ?
+        `).run(rutaId, choferId, choferId == null ? null : (Number(horaSalida.slice(0, 2)) < 12 ? 'matutino' : 'vespertino'), choferId == null ? null : horaSalida, unidadId);
         db.prepare(`
             INSERT INTO bitacora (usuario_id, tabla_afectada, registro_id, accion, valor_anterior, valor_nuevo)
-            VALUES (?, 'unidad', ?, 'modificar', NULL, ?)
-        `).run(req.usuario.usuario_id, req.params.unidad_id, JSON.stringify({ chofer_asignado_id }));
-
-        return res.json({ unidad_id: Number(req.params.unidad_id), chofer_asignado_id: chofer_asignado_id ?? null });
+            VALUES (?, 'unidad', ?, 'modificar', ?, ?)
+        `).run(
+            req.usuario.usuario_id,
+            unidadId,
+            JSON.stringify({ ruta_id: unidad.ruta_id, chofer_asignado_id: unidad.chofer_asignado_id, hora_salida: unidad.hora_salida }),
+            JSON.stringify({ ruta_id: rutaId, chofer_asignado_id: choferId, hora_salida: choferId == null ? null : horaSalida }),
+        );
+        db.exec('COMMIT');
+        return res.json({ unidad_id: unidadId, ruta_id: rutaId, chofer_asignado_id: choferId, hora_salida: choferId == null ? null : horaSalida });
     } catch (err) {
+        db.exec('ROLLBACK');
         const msg = err.message || '';
-        if (msg.includes('EL_USUARIO_NO_ES_CHOFER_ACTIVO')) return res.status(422).json({ error: 'EL_USUARIO_NO_ES_CHOFER_ACTIVO' });
-        if (msg.includes('UNIQUE')) return res.status(409).json({ error: 'El chofer ya tiene otra unidad asignada' });
+        if (msg.includes('indice_unidad_ruta_hora_salida') || msg.includes('unidad.ruta_id, unidad.hora_salida')) {
+            return res.status(409).json({ error: 'Ya hay otra unidad asignada a esta ruta con esa hora de salida' });
+        }
+        if (msg.includes('UNIQUE')) return res.status(409).json({ error: 'El chofer ya está asignado a otra unidad' });
         throw err;
     }
 }
 
-// PATCH /admin/unidades/:unidad_id/ruta
-function asignarRuta(req, res) {
-    const { ruta_id } = req.body;
+function retirarUnidadDeRuta(req, res) {
+    const rutaId = Number(req.params.ruta_id);
+    const unidadId = Number(req.params.unidad_id);
     const db = obtenerDB();
-
-    db.prepare('UPDATE unidad SET ruta_id = ? WHERE unidad_id = ?').run(ruta_id ?? null, req.params.unidad_id);
-
-    db.prepare(`
-        INSERT INTO bitacora (usuario_id, tabla_afectada, registro_id, accion, valor_anterior, valor_nuevo)
-        VALUES (?, 'unidad', ?, 'modificar', NULL, ?)
-    `).run(req.usuario.usuario_id, req.params.unidad_id, JSON.stringify({ ruta_id }));
-
-    return res.json({ unidad_id: Number(req.params.unidad_id), ruta_id: ruta_id ?? null });
+    const unidad = db.prepare(`
+        SELECT unidad_id, numero_economico, ruta_id, chofer_asignado_id, turno, hora_salida, estado
+        FROM unidad WHERE unidad_id = ?
+    `).get(unidadId);
+    if (!unidad || unidad.ruta_id !== rutaId) return res.status(404).json({ error: 'La unidad no está asignada a esta ruta' });
+    if (['en_ruta', 'retrasada'].includes(unidad.estado)) {
+        return res.status(409).json({ error: 'No puedes retirar una unidad mientras está en recorrido' });
+    }
+    db.exec('BEGIN');
+    try {
+        db.prepare('UPDATE unidad SET ruta_id = NULL, chofer_asignado_id = NULL, turno = NULL, hora_salida = NULL WHERE unidad_id = ?').run(unidadId);
+        db.prepare(`
+            INSERT INTO bitacora (usuario_id, tabla_afectada, registro_id, accion, valor_anterior, valor_nuevo)
+            VALUES (?, 'unidad', ?, 'modificar', ?, ?)
+        `).run(
+            req.usuario.usuario_id,
+            unidadId,
+            JSON.stringify({ ruta_id: rutaId, chofer_asignado_id: unidad.chofer_asignado_id, turno: unidad.turno }),
+            JSON.stringify({ ruta_id: null, chofer_asignado_id: null, turno: null }),
+        );
+        db.exec('COMMIT');
+        return res.json({ unidad_id: unidadId, ruta_id: null, chofer_asignado_id: null, turno: null });
+    } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+    }
 }
 
 // ─── PARÁMETROS ──────────────────────────────────────────────────────────────
@@ -402,13 +603,15 @@ module.exports = {
     crearUsuario,
     cambiarActivacion,
     crearRuta,
+    eliminarRuta,
     listarRutasAdmin,
     cambiarEstadoRuta,
     agregarTrazo,
     agregarParada,
     crearUnidad,
-    asignarChofer,
-    asignarRuta,
+    actualizarIdentificacionUnidad,
+    asignarUnidadARuta,
+    retirarUnidadDeRuta,
     listarParametros,
     actualizarParametro,
     listarBitacora,

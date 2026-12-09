@@ -125,13 +125,13 @@ INSERT INTO parada (ruta_id, orden, nombre, latitud, longitud, distancia_desde_i
 -- unidad
 -- -----------------------------------------------------------------------------
 
-INSERT INTO unidad (unidad_id, numero_economico, ruta_id, chofer_asignado_id, estado, es_simulada) VALUES
-    (1, 'U-01', 1,    3,    'en_ruta',              1),   -- caso principal de la demo
-    (2, 'U-02', 1,    4,    'retrasada',            1),   -- posicion vieja
-    (3, 'U-03', 1,    NULL, 'fuera_de_servicio',    1),   -- sin posiciones
-    (4, 'U-04', 2,    NULL, 'recorrido_finalizado', 1),   -- termino hace 30 min
-    (5, 'U-05', NULL, NULL, 'fuera_de_servicio',    1),   -- sin ruta: oculta
-    (6, 'U-06', 3,    NULL, 'en_ruta',              1);   -- ruta inactiva: oculta
+INSERT INTO unidad (unidad_id, numero_economico, ruta_id, turno, chofer_asignado_id, estado, es_simulada) VALUES
+    (1, 'U-01', 1,    'matutino',   3,    'en_ruta',              1),   -- caso principal de la demo
+    (2, 'U-02', 1,    'vespertino', 4,    'retrasada',            1),   -- posicion vieja
+    (3, 'U-03', 1,    NULL,         NULL, 'fuera_de_servicio',    1),   -- sin posiciones
+    (4, 'U-04', 2,    NULL, NULL, 'recorrido_finalizado', 1), -- termino hace 30 min
+    (5, 'U-05', NULL, NULL, NULL, 'fuera_de_servicio',    1), -- sin ruta: oculta
+    (6, 'U-06', 3,    NULL, NULL, 'en_ruta',              1); -- ruta inactiva: oculta
 
 
 -- -----------------------------------------------------------------------------

@@ -10,10 +10,14 @@ const publicoRouter = require('./routes/publico');
 const choferRouter  = require('./routes/chofer');
 const panelRouter   = require('./routes/panel');
 const adminRouter   = require('./routes/admin');
+const { obtenerDB } = require('./db/conexion');
 const { iniciarSimuladorPosiciones } = require('./services/simuladorPosiciones');
 
 const app  = express();
 const PORT = process.env.PORT || 3000;
+
+// Ejecuta migraciones antes de aceptar peticiones o iniciar el simulador.
+obtenerDB();
 
 if (process.env.NODE_ENV !== 'production') {
     iniciarSimuladorPosiciones();
