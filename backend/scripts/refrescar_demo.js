@@ -4,17 +4,12 @@ const { obtenerDB } = require('../src/db/conexion');
 
 const db = obtenerDB();
 const unidades = db.prepare(`
-    SELECT unidad.unidad_id
+    SELECT unidad.unidad_id, unidad.ruta_id
     FROM unidad
     JOIN ruta ON ruta.ruta_id = unidad.ruta_id
     WHERE unidad.es_simulada = 1
       AND ruta.esta_activa = 1
       AND unidad.estado IN ('en_ruta', 'retrasada')
-      AND EXISTS (
-          SELECT 1 FROM posicion
-          WHERE posicion.unidad_id = unidad.unidad_id
-            AND posicion.es_simulada = 1
-      )
 `).all();
 
 const obtenerUltimaPosicion = db.prepare(`
@@ -22,6 +17,13 @@ const obtenerUltimaPosicion = db.prepare(`
     FROM posicion
     WHERE unidad_id = ? AND es_simulada = 1
     ORDER BY capturada_en DESC
+    LIMIT 1
+`);
+const obtenerInicioRuta = db.prepare(`
+    SELECT latitud, longitud
+    FROM ruta_trazo
+    WHERE ruta_id = ?
+    ORDER BY secuencia
     LIMIT 1
 `);
 const agregarPosicion = db.prepare(`
@@ -36,18 +38,22 @@ let actualizadas = 0;
 
 db.exec('BEGIN IMMEDIATE;');
 try {
-    for (const { unidad_id: unidadId } of unidades) {
+    for (const { unidad_id: unidadId, ruta_id: rutaId } of unidades) {
         const ultima = obtenerUltimaPosicion.get(unidadId);
         if (!ultima || ahora - ultima.capturada_en <= 600) continue;
 
-        // Conserva la coordenada simulada y respeta el retraso público de 2 min.
+        const inicio = obtenerInicioRuta.get(rutaId);
+        if (!inicio) continue;
+
+        // Cada sesión de desarrollo reinicia las demos antiguas al inicio de ruta.
+        // La siguiente posición se moverá gradualmente por el trazo cada 15 s.
         const capturadaEn = Math.max(ahora - 120, ultima.capturada_en + 1);
         agregarPosicion.run(
             unidadId,
-            ultima.latitud,
-            ultima.longitud,
+            inicio.latitud,
+            inicio.longitud,
             capturadaEn,
-            ultima.velocidad_kmh,
+            18,
         );
         actualizadas += 1;
     }
