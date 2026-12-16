@@ -232,6 +232,23 @@ async function solicitarRecuperacion(req, res) {
     const contrasenaAppGmail = String(process.env.GMAIL_APP_PASSWORD ?? '').replace(/\s+/g, '');
     const apiKey = process.env.RESEND_API_KEY;
     const remitente = process.env.EMAIL_FROM;
+    const enviarConResend = async () => {
+        const envio = await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                from: remitente,
+                to: [usuario.correo],
+                subject: 'Código para restablecer tu contraseña de NextStop',
+                text: `Tu código de recuperación es ${codigo}. Vence en 10 minutos. Si no solicitaste el cambio, ignora este correo.`,
+            }),
+            signal: AbortSignal.timeout(15000),
+        });
+        if (!envio.ok) {
+            throw new Error(`Resend respondió ${envio.status}: ${await envio.text()}`);
+        }
+        return envio.json();
+    };
 
     try {
         if (usuarioGmail && contrasenaAppGmail) {
@@ -242,31 +259,26 @@ async function solicitarRecuperacion(req, res) {
                 greetingTimeout: 15000,
                 socketTimeout: 30000,
             });
-            const envio = await transporte.sendMail({
-                from: `NextStop <${usuarioGmail}>`,
-                to: usuario.correo,
-                subject: 'Código para restablecer tu contraseña de NextStop',
-                text: `Tu código de recuperación es ${codigo}. Vence en 10 minutos. Si no solicitaste el cambio, ignora este correo.`,
-            });
-            marcarEnviado();
-            console.log('[Recuperación NextStop] Gmail aceptó el mensaje:', envio.messageId);
-        } else if (apiKey && remitente) {
-            const envio = await fetch('https://api.resend.com/emails', {
-                method: 'POST',
-                headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    from: remitente,
-                    to: [usuario.correo],
+            try {
+                const envio = await transporte.sendMail({
+                    from: `NextStop <${usuarioGmail}>`,
+                    to: usuario.correo,
                     subject: 'Código para restablecer tu contraseña de NextStop',
                     text: `Tu código de recuperación es ${codigo}. Vence en 10 minutos. Si no solicitaste el cambio, ignora este correo.`,
-                }),
-            });
-            if (!envio.ok) {
-                console.error('[Recuperación NextStop] Falló Resend:', await envio.text());
-                borrarIntento();
-                return res.status(503).json({ error: 'No se pudo enviar el correo de recuperación. Revisa la configuración del remitente.' });
+                });
+                marcarEnviado();
+                console.log('[Recuperación NextStop] Gmail aceptó el mensaje:', envio.messageId);
+            } catch (errorGmail) {
+                console.error('[Recuperación NextStop] Gmail SMTP no disponible:', errorGmail.code || errorGmail.name, errorGmail.message);
+                if (!apiKey || !remitente) throw errorGmail;
+                const envio = await enviarConResend();
+                marcarEnviado();
+                console.log('[Recuperación NextStop] Resend aceptó el mensaje como respaldo:', envio.id);
             }
+        } else if (apiKey && remitente) {
+            const envio = await enviarConResend();
             marcarEnviado();
+            console.log('[Recuperación NextStop] Resend aceptó el mensaje:', envio.id);
         } else if (process.env.NODE_ENV !== 'production') {
             console.log(`[Recuperación NextStop] Código de prueba: ${codigo} (vence en 10 minutos)`);
             marcarEnviado();
@@ -275,9 +287,9 @@ async function solicitarRecuperacion(req, res) {
             return res.status(503).json({ error: 'Configura Gmail SMTP o Resend para enviar correos de recuperación.' });
         }
     } catch (error) {
-        console.error('[Recuperación NextStop] Falló Gmail SMTP:', error.code || error.name, error.response || error.message);
+        console.error('[Recuperación NextStop] Falló el envío de correo:', error.code || error.name, error.response || error.message);
         borrarIntento();
-        return res.status(503).json({ error: 'No se pudo enviar el correo de recuperación. Revisa la configuración de Gmail.' });
+        return res.status(503).json({ error: 'No se pudo enviar el correo de recuperación. Revisa la conexión SMTP o la configuración de Resend.' });
     }
     return res.json({ mensaje: mensajeRecuperacion });
 }
