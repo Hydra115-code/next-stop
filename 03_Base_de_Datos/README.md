@@ -11,8 +11,8 @@ Entregable de base de datos en SQLite (`STRICT`, requiere SQLite >= 3.38 / Node.
 | `diagrama_er/diagrama_er.svg` | Diagrama entidad-relación en SVG (Lucidchart). |
 | `diagrama_er/diagrama_er.mmd` | Código fuente del diagrama entidad-relación en Mermaid. |
 | `ddl/01_schema.sql` | Script DDL completo para crear la estructura desde cero (10 tablas, 9 índices, 12 triggers, 3 vistas públicas y catálogo inicial de `parametro`). |
-| `dml/02_seed.sql` | Script DML con cuentas de prueba para todos los roles y escenario simulado CA01-CA09 (3 rutas, 14 paradas, 43 puntos de trazo, 7 usuarios, 6 unidades, 53 posiciones, 6 avisos y 6 registros de bitácora). |
-| `dml/consultas_api.sql` | Las 32 consultas SQL de los endpoints (`-- @consulta nombre`). |
+| `dml/02_seed.sql` | Script DML con los 6 usuarios de prueba de `datos/seed.sql` y el escenario simulado CA01-CA09 (3 rutas, 14 paradas, 43 puntos de trazo, 6 unidades, 53 posiciones, 6 avisos y 6 registros de bitácora). |
+| `dml/consultas_api.sql` | Catálogo SQL base de referencia del diseño inicial (`8244f58`, 32 consultas con `-- @consulta nombre`); el backend actual ejecuta sus consultas desde `backend/src/controllers/*.js`. |
 | `respaldo/nextstop_respaldo.db` | Archivo SQLite listo para usar, generado desde `01_schema.sql` y `02_seed.sql` (sin datos personales reales). |
 | `respaldo/nextstop_respaldo.sql` | Volcado SQL completo (estructura, datos, índices, triggers y vistas) del respaldo. |
 | `respaldo/restaurar_bd.mjs` | Script en Node.js para recrear la BD desde `01_schema.sql` + `02_seed.sql` o restaurarla desde `nextstop_respaldo.sql`. |
@@ -57,4 +57,5 @@ Contraseña de todas: `nextstop2026` (hash bcrypt, costo 10).
 | `chofer2@nextstop.test` | `chofer2` | chofer | U-02, R1, vespertino (`14:00`) |
 | `chofer3@nextstop.test` | `chofer3` | chofer | Sin unidad asignada |
 | `operador.inactivo@nextstop.test` | `operador.inactivo` | operador | Inactivo (login rechazado) |
-| `pasajero@nextstop.test` | `pasajero` | pasajero | Consulta pública |
+
+Las cuentas con rol `pasajero` se registran directamente desde la app (`POST /auth/registro`).
