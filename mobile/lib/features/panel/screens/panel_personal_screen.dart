@@ -1,6 +1,11 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import '../../../core/models/aviso_panel_model.dart';
 import '../../../core/models/unidad_panel_model.dart';
@@ -1161,15 +1166,17 @@ class _DialogoNuevaRuta extends StatefulWidget {
 }
 
 class _DialogoNuevaRutaState extends State<_DialogoNuevaRuta> {
-  static const _ubicacionPredeterminada = LatLng(19.4326, -99.1332);
+  static const _ubicacionPredeterminada = LatLng(25.7572, -102.9839);
   final MapController _mapController = MapController();
   final _clave = TextEditingController();
   final _nombre = TextEditingController();
   final _descripcion = TextEditingController();
   final List<_ParadaForm> _paradas = [];
+  Future<void> _colaGeocodificacion = Future<void>.value();
+  DateTime? _ultimaSolicitudGeocodificacion;
   LatLng _centroMapa = _ubicacionPredeterminada;
   bool _mapaListo = false;
-  bool _obteniendoUbicacion = true;
+  bool _obteniendoUbicacion = false;
   bool _ubicacionEnAjustesApp = false;
   bool _ubicacionEnAjustesSistema = false;
   String? _avisoUbicacion;
@@ -1178,7 +1185,6 @@ class _DialogoNuevaRutaState extends State<_DialogoNuevaRuta> {
   @override
   void initState() {
     super.initState();
-    _centrarEnUbicacionActual();
   }
 
   Future<void> _centrarEnUbicacionActual() async {
@@ -1244,14 +1250,109 @@ class _DialogoNuevaRutaState extends State<_DialogoNuevaRuta> {
 
   void _agregarParada(LatLng punto) {
     FocusScope.of(context).unfocus();
+    final parada = _ParadaForm(
+      nombreInicial: 'Buscando dirección…',
+      latitudInicial: punto.latitude,
+      longitudInicial: punto.longitude,
+    );
     setState(() {
-      _paradas.add(_ParadaForm(
-        nombreInicial: 'Parada ${_paradas.length + 1}',
-        latitudInicial: punto.latitude,
-        longitudInicial: punto.longitude,
-      ));
+      _paradas.add(parada);
       _error = null;
     });
+    _colaGeocodificacion = _colaGeocodificacion
+        .then((_) => _nombrarParadaDesdeCoordenadas(parada))
+        .catchError((Object _) {});
+  }
+
+  Future<void> _nombrarParadaDesdeCoordenadas(_ParadaForm parada) async {
+    if (!mounted || !_paradas.contains(parada)) return;
+    final ultima = _ultimaSolicitudGeocodificacion;
+    if (ultima != null) {
+      final espera =
+          const Duration(seconds: 1) - DateTime.now().difference(ultima);
+      if (espera > Duration.zero) await Future<void>.delayed(espera);
+    }
+    _ultimaSolicitudGeocodificacion = DateTime.now();
+
+    String? nombreSugerido;
+    try {
+      final respuesta = await http
+          .get(
+            Uri.https('nominatim.openstreetmap.org', '/reverse', {
+              'lat': parada.latitud.text,
+              'lon': parada.longitud.text,
+              'format': 'jsonv2',
+              'addressdetails': '1',
+            }),
+            headers: const {
+              'User-Agent': 'NextStop/1.0 (route stop naming)',
+              'Accept-Language': 'es-MX,es',
+            },
+          )
+          .timeout(const Duration(seconds: 6));
+      if (respuesta.statusCode == 200) {
+        final datos = jsonDecode(respuesta.body) as Map<String, dynamic>;
+        final direccion = datos['address'];
+        final address = direccion is Map<String, dynamic>
+            ? direccion
+            : <String, dynamic>{};
+        String? elegir(List<String> campos) {
+          for (final campo in campos) {
+            final valor = address[campo]?.toString().trim();
+            if (valor != null && valor.isNotEmpty) return valor;
+          }
+          return null;
+        }
+
+        final nombreOsm = datos['name']?.toString().trim();
+        final lugar = nombreOsm != null && nombreOsm.isNotEmpty
+            ? nombreOsm
+            : elegir([
+                'amenity',
+                'shop',
+                'tourism',
+                'leisure',
+                'office',
+                'road',
+                'pedestrian',
+                'footway',
+                'residential',
+                'path',
+              ]);
+        final zona = elegir([
+          'neighbourhood',
+          'suburb',
+          'quarter',
+          'village',
+          'town',
+          'city',
+          'municipality',
+        ]);
+        final nombreCompleto = lugar != null && zona != null &&
+                lugar.toLowerCase() != zona.toLowerCase()
+            ? '$lugar, $zona'
+            : lugar ?? zona;
+        final nombreDireccion = datos['display_name']?.toString().trim();
+        nombreSugerido = nombreCompleto ??
+            (nombreDireccion == null || nombreDireccion.isEmpty
+                ? null
+                : nombreDireccion.split(',').take(2).join(',').trim());
+      }
+    } catch (_) {
+      // Si no responde el servicio de direcciones, dejamos un nombre editable.
+    }
+
+    if (!mounted || !_paradas.contains(parada)) return;
+    if (parada.nombre.text != 'Buscando dirección…') return;
+    final indice = _paradas.indexOf(parada) + 1;
+    final nombre = nombreSugerido?.isNotEmpty == true
+        ? nombreSugerido!
+        : 'Parada $indice';
+    parada.nombre.value = TextEditingValue(
+      text: nombre,
+      selection: TextSelection.collapsed(offset: nombre.length),
+    );
+    setState(() {});
   }
 
   void _quitarParada(_ParadaForm parada) {
@@ -1271,7 +1372,13 @@ class _DialogoNuevaRutaState extends State<_DialogoNuevaRuta> {
   }
 
   void _guardar() {
-    final puntos = _paradas.map((parada) => parada.toJson()).toList();
+    final puntos = _paradas.asMap().entries.map((entrada) {
+      final punto = entrada.value.toJson();
+      if (punto['nombre'] == 'Buscando dirección…') {
+        punto['nombre'] = 'Parada ${entrada.key + 1}';
+      }
+      return punto;
+    }).toList();
     final validos = puntos.every((p) {
       final latitud = p['latitud'] as double?;
       final longitud = p['longitud'] as double?;
@@ -1315,11 +1422,10 @@ class _DialogoNuevaRutaState extends State<_DialogoNuevaRuta> {
         FlutterMap(
           options: MapOptions(
             initialCenter: _centroMapa,
-            initialZoom: 12,
+            initialZoom: 15,
             onMapReady: () {
               _mapaListo = true;
-              _mapController.move(_centroMapa,
-                  _centroMapa == _ubicacionPredeterminada ? 12 : 15);
+              _mapController.move(_centroMapa, 15);
             },
             onTap: (_, punto) => _agregarParada(punto),
           ),
@@ -1505,6 +1611,14 @@ class _DialogoNuevaRutaState extends State<_DialogoNuevaRuta> {
                   label: const Text('Deshacer'),
                 ),
             ]),
+            if (_paradas.isNotEmpty)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 5),
+                child: Text(
+                  'Sugerimos el nombre del lugar desde el mapa; puedes editarlo.',
+                  style: TextStyle(color: AppTheme.grisTexto, fontSize: 11),
+                ),
+              ),
             Expanded(
                 child: _paradas.isEmpty
                     ? const Center(
@@ -1883,14 +1997,30 @@ class _DialogoNuevaUnidadState extends State<_DialogoNuevaUnidad> {
             TextField(
               controller: _placa,
               textCapitalization: TextCapitalization.characters,
-              decoration: const InputDecoration(labelText: 'Placa'),
+              maxLength: 10,
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9-]')),
+              ],
+              decoration: const InputDecoration(
+                labelText: 'Placa',
+                helperText: 'Hasta 10 caracteres: letras, números y guion',
+              ),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _numeroSerie,
               textCapitalization: TextCapitalization.characters,
+              maxLength: 17,
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(
+                  RegExp(r'[A-HJ-NPR-Z0-9a-hj-npr-z]'),
+                ),
+              ],
               decoration:
-                  const InputDecoration(labelText: 'Número de serie / VIN'),
+                  const InputDecoration(
+                labelText: 'Número de serie / VIN',
+                helperText: 'Máximo 17 caracteres; VIN sin I, O ni Q',
+              ),
             ),
             const SizedBox(height: 12),
             const Text(
@@ -1958,13 +2088,28 @@ class _DialogoIdentificacionUnidadState
           TextField(
               controller: _placa,
               textCapitalization: TextCapitalization.characters,
-              decoration: const InputDecoration(labelText: 'Placa')),
+              maxLength: 10,
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9-]')),
+              ],
+              decoration: const InputDecoration(
+                labelText: 'Placa',
+                helperText: 'Hasta 10 caracteres: letras, números y guion',
+              )),
           const SizedBox(height: 12),
           TextField(
               controller: _serie,
               textCapitalization: TextCapitalization.characters,
-              decoration:
-                  const InputDecoration(labelText: 'Número de serie / VIN')),
+              maxLength: 17,
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(
+                  RegExp(r'[A-HJ-NPR-Z0-9a-hj-npr-z]'),
+                ),
+              ],
+              decoration: const InputDecoration(
+                labelText: 'Número de serie / VIN',
+                helperText: 'Máximo 17 caracteres; VIN sin I, O ni Q',
+              )),
         ])),
         actions: [
           TextButton(

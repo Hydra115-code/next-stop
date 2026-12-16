@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../../core/models/usuario_model.dart';
 import '../../../core/models/ruta_model.dart';
@@ -35,6 +36,7 @@ class _PasajeroScreenState extends State<PasajeroScreen> {
   RutaModel? _rutaSeleccionada;
   bool _cargando = true;
   bool _actualizando = false;
+  bool _actualizacionPendiente = false;
   bool _modoOscuro = false;
   Timer? _timer;
 
@@ -67,6 +69,7 @@ class _PasajeroScreenState extends State<PasajeroScreen> {
 
   Future<void> _seleccionarRuta(RutaModel ruta) async {
     _timer?.cancel();
+    _actualizacionPendiente = false;
     while (_actualizando && mounted) {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
@@ -79,7 +82,12 @@ class _PasajeroScreenState extends State<PasajeroScreen> {
     await _actualizarDatosRuta(ruta.rutaId);
 
     _timer = Timer.periodic(AppConstants.refrescoPosicion, (_) {
-      if (mounted) _actualizarDatosRuta(ruta.rutaId);
+      if (!mounted) return;
+      if (_actualizando) {
+        _actualizacionPendiente = true;
+      } else {
+        unawaited(_actualizarDatosRuta(ruta.rutaId));
+      }
     });
   }
 
@@ -169,6 +177,12 @@ class _PasajeroScreenState extends State<PasajeroScreen> {
       if (mounted) setState(() => _cargando = false);
     } finally {
       _actualizando = false;
+      if (_actualizacionPendiente &&
+          mounted &&
+          _rutaSeleccionada?.rutaId == rutaId) {
+        _actualizacionPendiente = false;
+        unawaited(_actualizarDatosRuta(rutaId));
+      }
     }
   }
 
@@ -632,21 +646,39 @@ class _CroquisRuta extends StatelessWidget {
     return indices.map((i) => paradas[i]).toList();
   }
 
-  int? _indiceCamion(List<ParadaModel> principales) {
-    final camion = unidades.where((u) => u.tieneUbicacion).firstOrNull;
-    if (camion == null || principales.isEmpty) return null;
-    var indice = 0;
-    var distanciaMenor = double.infinity;
-    for (var i = 0; i < principales.length; i++) {
-      final dLat = principales[i].latitud - camion.latitud!;
-      final dLon = principales[i].longitud - camion.longitud!;
-      final distancia = dLat * dLat + dLon * dLon;
-      if (distancia < distanciaMenor) {
-        distanciaMenor = distancia;
-        indice = i;
+  List<double> _progresosCamiones(List<ParadaModel> principales) {
+    if (principales.length < 2) return const [];
+    return unidades.where((u) => u.tieneUbicacion).map((camion) {
+      var progreso = 0.0;
+      var distanciaMenor = double.infinity;
+      for (var i = 0; i < principales.length - 1; i++) {
+        final a = principales[i];
+        final b = principales[i + 1];
+        final latitudMedia = (a.latitud + b.latitud + camion.latitud!) / 3;
+        final escalaX = 111320 * math.cos(latitudMedia * math.pi / 180);
+        final ax = a.longitud * escalaX;
+        final ay = a.latitud * 110540;
+        final bx = b.longitud * escalaX;
+        final by = b.latitud * 110540;
+        final px = camion.longitud! * escalaX;
+        final py = camion.latitud! * 110540;
+        final dx = bx - ax;
+        final dy = by - ay;
+        final largoCuadrado = dx * dx + dy * dy;
+        final t = largoCuadrado == 0
+            ? 0.0
+            : (((px - ax) * dx + (py - ay) * dy) / largoCuadrado)
+                .clamp(0.0, 1.0)
+                .toDouble();
+        final distancia = math.sqrt(
+            math.pow(px - (ax + t * dx), 2) + math.pow(py - (ay + t * dy), 2));
+        if (distancia < distanciaMenor) {
+          distanciaMenor = distancia;
+          progreso = i + t;
+        }
       }
-    }
-    return indice;
+      return progreso;
+    }).toList();
   }
 
   @override
@@ -660,7 +692,7 @@ class _CroquisRuta extends StatelessWidget {
         child: CustomPaint(
           painter: _CroquisRutaPainter(
             paradas: principales,
-            indiceCamion: _indiceCamion(principales),
+            progresosCamiones: _progresosCamiones(principales),
             oscuro: Theme.of(context).brightness == Brightness.dark,
           ),
         ),
@@ -671,12 +703,12 @@ class _CroquisRuta extends StatelessWidget {
 
 class _CroquisRutaPainter extends CustomPainter {
   final List<ParadaModel> paradas;
-  final int? indiceCamion;
+  final List<double> progresosCamiones;
   final bool oscuro;
 
   const _CroquisRutaPainter({
     required this.paradas,
-    required this.indiceCamion,
+    required this.progresosCamiones,
     required this.oscuro,
   });
 
@@ -764,12 +796,6 @@ class _CroquisRutaPainter extends CustomPainter {
       label.paint(canvas, Offset(labelX, labelY));
     }
 
-    if (indiceCamion == null) return;
-    final busPoint =
-        posiciones[indiceCamion!.clamp(0, posiciones.length - 1).toInt()];
-    final busCenter = Offset(busPoint.dx, busPoint.dy - 37);
-    canvas.drawCircle(busCenter, 25, Paint()..color = AppTheme.rojoClarito);
-    canvas.drawCircle(busCenter, 17, Paint()..color = AppTheme.rojo);
     final busGlyph = TextPainter(
       text: TextSpan(
         text: String.fromCharCode(Icons.directions_bus.codePoint),
@@ -782,10 +808,63 @@ class _CroquisRutaPainter extends CustomPainter {
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-    busGlyph.paint(
+    final centrosCamionesDibujados = <Offset>[];
+    for (final progreso in progresosCamiones) {
+      final segmento = progreso.floor().clamp(0, posiciones.length - 1).toInt();
+      final fraccion = progreso - segmento;
+      final siguiente = (segmento + 1).clamp(0, posiciones.length - 1).toInt();
+      final inicio = posiciones[segmento];
+      final fin = posiciones[siguiente];
+      final punto = (fin.dy - inicio.dy).abs() < 1
+          ? Offset(
+              inicio.dx + (fin.dx - inicio.dx) * fraccion,
+              inicio.dy + (fin.dy - inicio.dy) * fraccion,
+            )
+          : _puntoEnCurva(inicio, fin, fraccion);
+      final posicionBase = Offset(punto.dx, punto.dy - 34);
+      final iconosCercanos = centrosCamionesDibujados
+          .where((centro) => (centro - posicionBase).distance < 34)
+          .length;
+      final busCenter = Offset(
+        posicionBase.dx,
+        posicionBase.dy - iconosCercanos * 22.0,
+      );
+      if (iconosCercanos > 0) {
+        canvas.drawLine(
+          punto,
+          busCenter,
+          Paint()
+            ..color = AppTheme.rojo
+            ..strokeWidth = 1.5,
+        );
+      }
+      centrosCamionesDibujados.add(busCenter);
+      canvas.drawCircle(
+        busCenter,
+        25,
+        Paint()..color = oscuro ? haloLinea : AppTheme.rojoClarito,
+      );
+      canvas.drawCircle(busCenter, 17, Paint()..color = AppTheme.rojo);
+      busGlyph.paint(
         canvas,
         Offset(busCenter.dx - busGlyph.width / 2,
-            busCenter.dy - busGlyph.height / 2));
+            busCenter.dy - busGlyph.height / 2),
+      );
+    }
+  }
+
+  Offset _puntoEnCurva(Offset inicio, Offset fin, double t) {
+    final curvaX = (inicio.dx + fin.dx) / 2;
+    final inversa = 1 - t;
+    final x = inversa * inversa * inversa * inicio.dx +
+        3 * inversa * inversa * t * curvaX +
+        3 * inversa * t * t * curvaX +
+        t * t * t * fin.dx;
+    final y = inversa * inversa * inversa * inicio.dy +
+        3 * inversa * inversa * t * inicio.dy +
+        3 * inversa * t * t * fin.dy +
+        t * t * t * fin.dy;
+    return Offset(x, y);
   }
 
   String _nombreCorto(ParadaModel parada) {
@@ -799,7 +878,7 @@ class _CroquisRutaPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _CroquisRutaPainter oldDelegate) =>
       oldDelegate.paradas != paradas ||
-      oldDelegate.indiceCamion != indiceCamion ||
+      oldDelegate.progresosCamiones != progresosCamiones ||
       oldDelegate.oscuro != oscuro;
 }
 
