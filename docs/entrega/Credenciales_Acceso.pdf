@@ -1,0 +1,51 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Length 1307 >>
+stream
+BT /F2 18 Tf 54 744 Td (NEXTSTOP - CREDENCIALES DE ACCESO) Tj ET
+BT /F1 11 Tf 54 718 Td (Cuentas de prueba para los perfiles disponibles en la aplicacion.) Tj ET
+BT /F2 11 Tf 54 688 Td (Base de datos asociada: docs/entrega/nextstop_demo.db) Tj ET
+BT /F2 11 Tf 54 668 Td (Contrasena para todas las cuentas: nextstop2026) Tj ET
+BT /F2 12 Tf 54 624 Td (Perfil                         Usuario) Tj ET
+BT /F1 11 Tf 54 598 Td (Administrador                  admin@nextstop.test) Tj ET
+BT /F1 11 Tf 54 570 Td (Operador                       operador@nextstop.test) Tj ET
+BT /F1 11 Tf 54 542 Td (Chofer                         chofer1@nextstop.test) Tj ET
+BT /F1 11 Tf 54 514 Td (Chofer                         chofer2@nextstop.test) Tj ET
+BT /F1 11 Tf 54 486 Td (Chofer sin unidad               chofer3@nextstop.test) Tj ET
+BT /F1 11 Tf 54 458 Td (Pasajero                       pasajero.demo@nextstop.test) Tj ET
+BT /F2 11 Tf 54 402 Td (Uso local) Tj ET
+BT /F1 10 Tf 54 380 Td (Estas cuentas corresponden a la base demo incluida con este documento.) Tj ET
+BT /F1 10 Tf 54 362 Td (En backend/.env configura DB_PATH=docs/entrega/nextstop_demo.db) Tj ET
+BT /F1 10 Tf 54 344 Td (e inicia desde backend con: npm start) Tj ET
+BT /F1 10 Tf 54 298 Td (Credenciales exclusivamente academicas; no usar en produccion.) Tj ET
+endstream
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000251 00000 n 
+0000000348 00000 n 
+0000000450 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+1808
+%%EOF

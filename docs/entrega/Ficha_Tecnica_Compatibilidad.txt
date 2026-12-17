@@ -1,0 +1,40 @@
+NEXTSTOP - FICHA TECNICA DE COMPATIBILIDAD ANDROID
+===================================================
+
+Aplicacion: NextStop
+Tipo: Aplicacion movil Flutter para Android
+Identificador Android: com.nextstop.nextstop
+Version de la aplicacion: 1.0.0
+
+COMPATIBILIDAD
+--------------
+Version minima: Android 7.0 Nougat (API 24)
+Target SDK: Android 16 (API 36)
+Arquitectura: APK universal generado por Flutter/Gradle.
+
+PERMISOS
+--------
+Internet: android.permission.INTERNET
+  Necesario para comunicarse con la API y cargar los mapas.
+
+Ubicacion precisa: android.permission.ACCESS_FINE_LOCATION
+Ubicacion aproximada: android.permission.ACCESS_COARSE_LOCATION
+  Se usan cuando el chofer comparte su ubicacion durante el recorrido.
+  Android solicita autorizacion al usuario cuando se necesita esta funcion.
+
+Camara: no se solicita permiso de camara. La opcion de foto de perfil abre el
+selector de imagenes del sistema y permite elegir una foto existente.
+
+Almacenamiento: no se solicita permiso general de almacenamiento. La foto
+seleccionada se obtiene mediante el selector del sistema.
+
+REQUISITOS DE CONECTIVIDAD
+-------------------------
+La aplicacion necesita acceso a la API de NextStop. Si se ejecuta localmente,
+el backend debe estar encendido y el dispositivo Android debe poder alcanzar
+la direccion IP y el puerto configurados en mobile/lib/core/constants/
+app_constants.dart. La base de datos SQLite del backend conserva los datos.
+
+La lista de permisos se verifico en el manifiesto combinado de la variante
+release del proyecto. Android puede mostrar permisos adicionales propios del
+sistema para abrir el selector de fotos o utilizar la ubicacion.

@@ -1,0 +1,55 @@
+NEXTSTOP - GUIA DE EJECUCION LOCAL
+=================================
+
+REQUISITOS
+----------
+- Node.js instalado en la computadora.
+- Android con la APK instalada.
+- Computadora y Android conectados a la misma red local.
+
+1. CONFIGURAR LA BASE DE DATOS DE ENTREGA
+-----------------------------------------
+En backend/.env, configura esta ruta (relativa a la raiz del repositorio):
+
+DB_PATH=docs/entrega/nextstop_demo.db
+
+La base de datos incluida contiene rutas y cuentas de prueba persistentes.
+El backend ejecuta migraciones compatibles al iniciar.
+
+2. INICIAR LA API
+-----------------
+Abre PowerShell en la raiz del proyecto y ejecuta:
+
+cd backend
+npm install
+npm start
+
+Deja esa ventana abierta mientras se usa la app. La API escucha en el puerto
+3000. Para detenerla, presiona Ctrl+C en esa ventana.
+
+3. CONFIGURAR EL ANDROID
+------------------------
+En mobile/lib/core/constants/app_constants.dart, baseUrl debe apuntar a la
+IPv4 local de la computadora, por ejemplo:
+
+static const String baseUrl = 'http://IP_DE_LA_COMPUTADORA:3000';
+
+La computadora y el Android deben estar en la misma red. Para comprobar la
+conexion, abre en Chrome del Android:
+
+http://IP_DE_LA_COMPUTADORA:3000/health
+
+Debe responder con estado "ok". Si se cambia la IP o la direccion baseUrl,
+genera e instala de nuevo la APK para que tome el cambio.
+
+4. CUENTAS DE PRUEBA
+--------------------
+Consulta Credenciales_Acceso.pdf. Todas las cuentas incluidas son solo para
+demostracion academica.
+
+NOTAS
+-----
+- La base SQLite conserva los cambios al cerrar la aplicacion o el backend.
+- No reemplaces nextstop_demo.db por otra base si necesitas las cuentas de
+  Credenciales_Acceso.pdf.
+- No compartas backend/.env, contrasenas de correo ni claves de firma.
