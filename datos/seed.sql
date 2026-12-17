@@ -39,7 +39,8 @@ INSERT INTO usuario (usuario_id, nombre_completo, correo, hash_contrasena, rol, 
     (3, 'Chofer Uno',              'chofer1@nextstop.test',           '$2b$10$Jrrw6Fle8CEFcDnOvTkmFugrqYCbjwvxJzRt5LcSTPmBYb5vWh7LW', 'chofer',        1),
     (4, 'Chofer Dos',              'chofer2@nextstop.test',           '$2b$10$Jrrw6Fle8CEFcDnOvTkmFugrqYCbjwvxJzRt5LcSTPmBYb5vWh7LW', 'chofer',        1),
     (5, 'Chofer Sin Unidad',       'chofer3@nextstop.test',           '$2b$10$Jrrw6Fle8CEFcDnOvTkmFugrqYCbjwvxJzRt5LcSTPmBYb5vWh7LW', 'chofer',        1),
-    (6, 'Operador Inactivo',       'operador.inactivo@nextstop.test', '$2b$10$Jrrw6Fle8CEFcDnOvTkmFugrqYCbjwvxJzRt5LcSTPmBYb5vWh7LW', 'operador',      0);
+    (6, 'Operador Inactivo',       'operador.inactivo@nextstop.test', '$2b$10$Jrrw6Fle8CEFcDnOvTkmFugrqYCbjwvxJzRt5LcSTPmBYb5vWh7LW', 'operador',      0),
+    (7, 'Pasajero Demo',            'pasajero.demo@nextstop.test',     '$2b$10$Jrrw6Fle8CEFcDnOvTkmFugrqYCbjwvxJzRt5LcSTPmBYb5vWh7LW', 'pasajero',      1);
 
 
 -- -----------------------------------------------------------------------------

@@ -231,6 +231,7 @@ Todas las cuentas usan la contraseña: **`nextstop2026`**
 | `chofer1@nextstop.test` | chofer | Unidad U-01, en ruta (caso principal) |
 | `chofer2@nextstop.test` | chofer | Unidad U-02, retrasada |
 | `chofer3@nextstop.test` | chofer | Sin unidad asignada |
+| `pasajero.demo@nextstop.test` | pasajero | Consulta de rutas y llegadas |
 
 Las cuentas anteriores se crean con `node scripts/crear_bd.mjs --con-datos`. Ese comando **recrea la base de datos**. Detén el backend y haz una copia del archivo `nextstop.db` antes de ejecutarlo; no lo uses para iniciar normalmente el proyecto.
 

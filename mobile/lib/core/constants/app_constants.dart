@@ -5,7 +5,7 @@ class AppConstants {
   // ── API ──────────────────────────────────────────────────────────────────
   /// Cambia esta URL cuando el backend esté desplegado.
   /// Para Android Emulator usa 10.0.2.2; para dispositivo físico usa la IP de tu máquina.
-  static const String baseUrl = 'http://10.0.2.2:3000';
+  static const String baseUrl = 'http://192.168.1.70:3000';
 
   // ── Storage keys ─────────────────────────────────────────────────────────
   static const String keyToken = 'nextstop_token';
